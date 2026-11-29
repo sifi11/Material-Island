@@ -1,3 +1,6 @@
+# Dependencies
+node_modules/
+
 # Gradle files
 .gradle/
 build/
@@ -27,9 +30,14 @@ render.experimental.xml
 # Keystore files
 *.jks
 *.keystore
+# test-only release key is committed on purpose (see README)
+!android/app/material-island-release.keystore
 
 # Google Services (e.g. APIs or Firebase)
 google-services.json
 
 # Android Profiling
 *.hprof
+.expo/
+# never commit the release keystore
+dist/
