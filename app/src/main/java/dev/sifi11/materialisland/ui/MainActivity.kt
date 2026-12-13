@@ -1,98 +1,43 @@
 package dev.sifi11.materialisland.ui
 
 import android.Manifest
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
+import android.content.*
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
+import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Accessibility
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeTopAppBar
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import dev.sifi11.materialisland.island.Island
-import dev.sifi11.materialisland.island.IslandActions
-import dev.sifi11.materialisland.island.IslandBus
-import dev.sifi11.materialisland.island.IslandEvent
-import dev.sifi11.materialisland.island.IslandGeometry
-import dev.sifi11.materialisland.island.IslandPrefs
-import dev.sifi11.materialisland.island.IslandUiState
-import dev.sifi11.materialisland.island.MediaCommand
-import dev.sifi11.materialisland.island.MediaInfo
+import dev.sifi11.materialisland.island.*
 import dev.sifi11.materialisland.service.IslandAccessibilityService
-import dev.sifi11.materialisland.ui.theme.MaterialIslandTheme
-import dev.sifi11.materialisland.update.UpdateState
-import dev.sifi11.materialisland.update.Updater
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import dev.sifi11.materialisland.update.*
+import kotlinx.coroutines.*
 
 class MainActivity : ComponentActivity() {
     /** Bumped on every resume so permission status is re-read after visiting Settings. */
@@ -102,7 +47,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaterialIslandTheme { SetupScreen(resumeCount) }
+            val scheme = if (isSystemInDarkTheme()) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
+            MaterialTheme(colorScheme = scheme) { App(resumeCount) }
         }
     }
 
@@ -114,252 +60,305 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SetupScreen(resumeCount: Int) {
+private fun App(resumeCount: Int) {
     val context = LocalContext.current
     val prefs = remember { IslandPrefs(context) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var inSettings by rememberSaveable { mutableStateOf(false) }
+    BackHandler(inSettings) { inSettings = false }
 
-    val accessibilityOn = remember(resumeCount) { isAccessibilityServiceEnabled(context) }
-    val listenerOn = remember(resumeCount) {
-        NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
-    }
-    var bluetoothGranted by remember(resumeCount) {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
-                PackageManager.PERMISSION_GRANTED,
-        )
-    }
-    val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        bluetoothGranted = it
-    }
-
-    val updateState by Updater.state.collectAsState()
-    LaunchedEffect(Unit) { Updater.check(context) }
-    fun installUpdate(release: dev.sifi11.materialisland.update.Release) {
-        // Android only lets an app install packages once the user allows it for that app.
-        if (!context.packageManager.canRequestPackageInstalls()) {
-            context.startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
-            )
-            scope.launch { snackbar.showSnackbar("Allow Material Island to install apps, then tap Update again") }
-            return
-        }
-        scope.launch { Updater.install(context, release) }
-    }
-
-    // In-app preview of the island, so it can be tried before anything is enabled.
-    val preview = remember { IslandUiState() }
-    var previewJob by remember { mutableStateOf<Job?>(null) }
-    val previewActions = remember {
-        object : IslandActions {
-            override fun dismissCurrent() {
-                preview.current = null
-                preview.mediaExpanded = false
-            }
-            override fun openNotification(event: IslandEvent.Notification) = dismissCurrent()
-            override fun media(command: MediaCommand) {
-                val media = preview.media ?: return
-                if (command == MediaCommand.PlayPause) {
-                    preview.media = media.copy(isPlaying = !media.isPlaying, positionUpdatedAt = SystemClock.elapsedRealtime())
-                }
-            }
-            override fun setMediaExpanded(expanded: Boolean) {
-                preview.mediaExpanded = expanded
-            }
-        }
-    }
-
+    val preview = remember { IslandPreview(scope, prefs) }
     fun tryEvent(event: IslandEvent) {
-        previewJob?.cancel()
-        previewJob = scope.launch {
-            preview.current = event
-            delay(event.durationMs)
-            preview.current = null
-        }
-        if (IslandBus.overlayRunning) {
-            IslandBus.post(event)
-        } else {
-            scope.launch { snackbar.showSnackbar("Turn on the island service to see this at your camera too") }
-        }
-    }
-
-    fun tryMusic() {
-        previewJob?.cancel()
-        preview.current = null
-        preview.media = sampleMedia()
-        preview.mediaVisible = true
-        preview.mediaExpanded = true
-        previewJob = scope.launch {
-            delay(4_000)
-            preview.mediaExpanded = false
-            delay(6_000)
-            preview.mediaVisible = false
-        }
+        preview.show(event)
+        if (IslandBus.overlayRunning) IslandBus.post(event)
+        else scope.launch { snackbar.showSnackbar("Turn on the island service to see this at your camera too") }
     }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(title = { Text("Material Island") }, scrollBehavior = scrollBehavior)
+            LargeTopAppBar(
+                title = { Text(if (inSettings) "Settings" else "Material Island") },
+                navigationIcon = {
+                    if (inSettings) IconButton({ inSettings = false }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                },
+                actions = {
+                    if (!inSettings) IconButton({ inSettings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
+                },
+                scrollBehavior = scrollBehavior,
+            )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        LazyColumn(
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = padding.calculateTopPadding(),
-                bottom = padding.calculateBottomPadding() + 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item {
-                PreviewCard(preview, previewActions, onEvent = ::tryEvent, onMusic = ::tryMusic)
-            }
-            item {
-                Section("Setup") {
-                    SetupRow(
-                        icon = Icons.Rounded.Accessibility,
-                        title = "Show the island",
-                        body = "Turn on Material Island under Accessibility so it can draw around your camera, even on the lock screen. " +
-                            "If the switch is greyed out, open App info › ⋮ › Allow restricted settings first.",
-                        done = accessibilityOn,
-                        action = "Open",
-                    ) { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                    HorizontalDivider()
-                    SetupRow(
-                        icon = Icons.Rounded.Notifications,
-                        title = "Notifications & music",
-                        body = "Notification access lets the island show new notifications and control what's playing.",
-                        done = listenerOn,
-                        action = "Open",
-                    ) { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                    HorizontalDivider()
-                    SetupRow(
-                        icon = Icons.Rounded.Bluetooth,
-                        title = "Bluetooth device names",
-                        body = "Optional. Shows which headphones or speaker connected.",
-                        done = bluetoothGranted,
-                        action = "Allow",
-                    ) {
-                        bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                    }
-                }
-            }
-            item {
-                Section("Pop out for") {
-                    PrefSwitch(Icons.Rounded.Notifications, "Notifications", prefs.notifications) { prefs.notifications = it }
-                    PrefSwitch(Icons.Rounded.MusicNote, "Music & media", prefs.media) { prefs.media = it }
-                    PrefSwitch(Icons.Rounded.BatteryChargingFull, "Charging started or stopped", prefs.charging) { prefs.charging = it }
-                    PrefSwitch(Icons.Rounded.Bluetooth, "Bluetooth connected or disconnected", prefs.bluetooth) { prefs.bluetooth = it }
-                    PrefSwitch(Icons.Rounded.LockOpen, "Phone unlocked", prefs.unlock) { prefs.unlock = it }
-                }
-            }
-            item {
-                Section("Appearance") {
-                    PrefSwitch(
-                        icon = null,
-                        title = "Always show the capsule",
-                        initial = prefs.showIdlePill,
-                        subtitle = "Keep a small black pill around the camera when nothing is happening",
-                    ) {
-                        prefs.showIdlePill = it
-                        preview.showIdlePill = it
-                    }
-                }
-            }
-            item {
-                Section("Updates") {
-                    UpdateRow(
-                        state = updateState,
-                        installedVersion = remember { Updater.installedVersion(context) },
-                        onCheck = { scope.launch { Updater.check(context) } },
-                        onInstall = ::installUpdate,
-                        onOpenPage = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) },
-                    )
-                }
-            }
-            item {
-                Text(
-                    "Tap the island to open what it shows, swipe it up to dismiss, and long-press music to open the player.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                )
+        AnimatedContent(
+            targetState = inSettings,
+            transitionSpec = {
+                val direction = if (targetState) 1 else -1
+                (slideInHorizontally { it / 4 * direction } + fadeIn())
+                    .togetherWith(slideOutHorizontally { -it / 4 * direction } + fadeOut())
+            },
+            label = "screen",
+        ) { settings ->
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp,
+                    top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                item { PreviewCard(preview, onEvent = ::tryEvent) }
+                if (settings) settingsItems(prefs, preview) else homeItems(resumeCount, snackbar)
             }
         }
     }
 }
 
+private fun LazyListScope.homeItems(resumeCount: Int, snackbar: SnackbarHostState) {
+    item {
+        val context = LocalContext.current
+        val accessibilityOn = remember(resumeCount) { isAccessibilityServiceEnabled(context) }
+        val listenerOn = remember(resumeCount) {
+            NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+        }
+        val permission = Manifest.permission.BLUETOOTH_CONNECT
+        var bluetoothGranted by remember(resumeCount) {
+            mutableStateOf(ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED)
+        }
+        val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { bluetoothGranted = it }
+        Section("Setup") {
+            SetupRow(
+                Icons.Rounded.Accessibility, "Show the island",
+                "Turn on Material Island under Accessibility so it can draw around your camera, even on the lock screen. " +
+                    "If the switch is greyed out, open App info › ⋮ › Allow restricted settings first.",
+                done = accessibilityOn, action = "Open",
+            ) { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            HorizontalDivider()
+            SetupRow(
+                Icons.Rounded.Notifications, "Notifications & music",
+                "Notification access lets the island show new notifications and control what's playing.",
+                done = listenerOn, action = "Open",
+            ) { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            HorizontalDivider()
+            SetupRow(
+                Icons.Rounded.Bluetooth, "Bluetooth device names", "Optional. Shows which headphones or speaker connected.",
+                done = bluetoothGranted, action = "Allow",
+            ) { bluetoothLauncher.launch(permission) }
+        }
+    }
+    item { UpdatesSection(snackbar) }
+    item {
+        Text(
+            "Tap the island to open what it shows, swipe it up to dismiss, and long-press music to open the player. " +
+                "Choose when the island shows and how wide it gets in Settings.",
+            Modifier.padding(horizontal = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+private val SampleBluetooth = IslandEvent.Bluetooth(true, "Pixel Buds Pro", isAudioDevice = true)
+
+private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPreview) {
+    item {
+        Section("Island") {
+            var alwaysVisible by remember { mutableStateOf(prefs.alwaysVisible) }
+            Choice(
+                "Visibility",
+                if (alwaysVisible) "A small black capsule stays around the camera all the time"
+                else "The island hides until there's something to show",
+                options = listOf(true, false), selected = alwaysVisible,
+                label = { if (it) "Always visible" else "When needed" },
+            ) {
+                alwaysVisible = it
+                prefs.alwaysVisible = it
+                preview.state.alwaysVisible = it
+            }
+            HorizontalDivider()
+            var size by remember { mutableStateOf(prefs.size) }
+            Choice(
+                "Size",
+                "How far the island reaches beside the camera. Pick the largest that stays clear of your clock and status icons.",
+                options = IslandSize.entries, selected = size, label = { it.name },
+            ) {
+                size = it
+                prefs.size = it
+                preview.state.size = it
+                // Show the widest compact island so the fit can be judged at the real camera too.
+                preview.show(SampleBluetooth)
+                if (IslandBus.overlayRunning) IslandBus.post(SampleBluetooth)
+            }
+        }
+    }
+    item {
+        Section("Pop out for") {
+            PrefSwitch(Icons.Rounded.Notifications, "Notifications", prefs.notifications) { prefs.notifications = it }
+            PrefSwitch(Icons.Rounded.MusicNote, "Music & media", prefs.media) { prefs.media = it }
+            PrefSwitch(Icons.Rounded.BatteryChargingFull, "Charging started or stopped", prefs.charging) { prefs.charging = it }
+            PrefSwitch(Icons.Rounded.Bluetooth, "Bluetooth connected or disconnected", prefs.bluetooth) { prefs.bluetooth = it }
+            PrefSwitch(Icons.Rounded.LockOpen, "Phone unlocked", prefs.unlock) { prefs.unlock = it }
+        }
+    }
+}
+
+/** Drives the in-app island, so every animation can be tried before anything is enabled. */
+private class IslandPreview(private val scope: CoroutineScope, prefs: IslandPrefs) : IslandActions {
+    val state = IslandUiState().apply {
+        alwaysVisible = prefs.alwaysVisible
+        size = prefs.size
+    }
+    private var job: Job? = null
+
+    fun show(event: IslandEvent) {
+        job?.cancel()
+        job = scope.launch { state.current = event; delay(event.durationMs); state.current = null }
+    }
+
+    fun playMusic() {
+        job?.cancel()
+        state.current = null
+        state.media = MediaInfo(
+            packageName = "preview", appLabel = "Music", title = "Midnight Drive", artist = "The Placeholders", art = null,
+            isPlaying = true, durationMs = 214_000, positionMs = 48_000,
+            positionUpdatedAt = SystemClock.elapsedRealtime(), playbackSpeed = 1f,
+        )
+        state.mediaVisible = true
+        state.mediaExpanded = true
+        job = scope.launch {
+            delay(4_000)
+            state.mediaExpanded = false
+            delay(6_000)
+            state.mediaVisible = false
+        }
+    }
+
+    override fun dismissCurrent() {
+        state.current = null
+        state.mediaExpanded = false
+    }
+
+    override fun openNotification(event: IslandEvent.Notification) = dismissCurrent()
+
+    override fun media(command: MediaCommand) {
+        val media = state.media ?: return
+        if (command != MediaCommand.PlayPause) return
+        val now = SystemClock.elapsedRealtime()
+        // Freeze the position where it is when pausing, rather than jumping back to the last sample.
+        val position = if (media.isPlaying) media.positionMs + (now - media.positionUpdatedAt) else media.positionMs
+        state.media = media.copy(isPlaying = !media.isPlaying, positionMs = position, positionUpdatedAt = now)
+    }
+
+    override fun setMediaExpanded(expanded: Boolean) { state.mediaExpanded = expanded }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun UpdateRow(
-    state: UpdateState,
-    installedVersion: String,
-    onCheck: () -> Unit,
-    onInstall: (dev.sifi11.materialisland.update.Release) -> Unit,
-    onOpenPage: (String) -> Unit,
-) {
+private fun PreviewCard(preview: IslandPreview, onEvent: (IslandEvent) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer)) {
+        val stage = Modifier.fillMaxWidth().padding(12.dp).height(156.dp)
+        BoxWithConstraints(stage.background(scheme.surfaceContainerHighest, RoundedCornerShape(22.dp))) {
+            val width = maxWidth
+            LaunchedEffect(width) {
+                preview.state.geometry =
+                    IslandGeometry(cameraWidth = 12.dp, cameraCenterX = width / 2, pillHeight = 30.dp, screenWidth = width)
+            }
+            Box(Modifier.fillMaxSize().padding(top = 8.dp)) {
+                Island(preview.state, preview)
+                // The "camera" the capsule wraps around.
+                val camera = Modifier.align(Alignment.TopCenter).padding(top = 9.dp).size(12.dp)
+                Box(camera.background(Color(0xFF0E0E12), RoundedCornerShape(6.dp)))
+            }
+        }
+        FlowRow(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PreviewChip(Icons.Rounded.Notifications, "Notification") {
+                onEvent(
+                    IslandEvent.Notification(
+                        key = "preview", packageName = "preview", appLabel = "Messages", title = "Sam",
+                        text = "Are we still on for dinner tonight? I booked the place by the river 🍜",
+                        appIcon = null, largeIcon = null, contentIntent = null,
+                    ),
+                )
+            }
+            PreviewChip(Icons.Rounded.MusicNote, "Music", preview::playMusic)
+            PreviewChip(Icons.Rounded.BatteryChargingFull, "Charging") { onEvent(IslandEvent.Charging(true, 64)) }
+            PreviewChip(Icons.Rounded.Bluetooth, "Bluetooth") { onEvent(SampleBluetooth) }
+            PreviewChip(Icons.Rounded.LockOpen, "Unlock") { onEvent(IslandEvent.Unlocked()) }
+        }
+    }
+}
+
+@Composable
+private fun PreviewChip(icon: ImageVector, label: String, onClick: () -> Unit) = AssistChip(
+    onClick = onClick,
+    label = { Text(label) },
+    leadingIcon = { Icon(icon, null, Modifier.size(AssistChipDefaults.IconSize)) },
+)
+
+@Composable
+private fun UpdatesSection(snackbar: SnackbarHostState) = Section("Updates") {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state by Updater.state.collectAsState()
+    val installed = remember { Updater.installedVersion(context) }
+    LaunchedEffect(Unit) { Updater.check(context) }
+    val check = { scope.launch { Updater.check(context) }; Unit }
+    fun install(release: Release) {
+        // Android only lets an app install packages once the user allows it for that app.
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+            scope.launch { snackbar.showSnackbar("Allow Material Island to install apps, then tap Update again") }
+        } else {
+            scope.launch { Updater.install(context, release) }
+        }
+    }
+
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                if (state is UpdateState.UpToDate) Icons.Rounded.CheckCircle else Icons.Rounded.SystemUpdate,
-                contentDescription = null,
+                if (state is UpdateState.UpToDate) Icons.Rounded.CheckCircle else Icons.Rounded.SystemUpdate, null,
                 tint = if (state is UpdateState.Available) scheme.primary else scheme.onSurfaceVariant,
             )
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                val title = when (state) {
-                    is UpdateState.Available -> "Version ${state.release.version} is available"
-                    is UpdateState.Downloading -> "Downloading ${state.release.version}…"
-                    is UpdateState.Installing -> "Installing ${state.release.version}…"
+                val title = when (val s = state) {
+                    is UpdateState.Available -> "Version ${s.release.version} is available"
+                    is UpdateState.Downloading -> "Downloading ${s.release.version}…"
+                    is UpdateState.Installing -> "Installing ${s.release.version}…"
                     UpdateState.Checking -> "Checking for updates…"
                     UpdateState.UpToDate -> "You're up to date"
                     else -> "App updates"
                 }
                 Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    if (state is UpdateState.Failed) state.message else "Installed: $installedVersion",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state is UpdateState.Failed) scheme.error else scheme.onSurfaceVariant,
-                )
+                val failed = state as? UpdateState.Failed
+                val subtitleColor = if (failed != null) scheme.error else scheme.onSurfaceVariant
+                Text(failed?.message ?: "Installed: $installed", color = subtitleColor, style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.width(12.dp))
-            when (state) {
-                is UpdateState.Available -> FilledTonalButton(onClick = { onInstall(state.release) }) { Text("Update") }
-                is UpdateState.Failed -> {
-                    val release = state.release
-                    if (release != null) {
-                        TextButton(onClick = { onOpenPage(release.pageUrl) }) { Text("Open page") }
-                    } else {
-                        TextButton(onClick = onCheck) { Text("Retry") }
+            when (val s = state) {
+                is UpdateState.Available -> FilledTonalButton({ install(s.release) }) { Text("Update") }
+                is UpdateState.Failed -> s.release?.let { release ->
+                    TextButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.pageUrl))) }) {
+                        Text("Open page")
                     }
-                }
-                UpdateState.Idle, UpdateState.UpToDate -> TextButton(onClick = onCheck) { Text("Check") }
+                } ?: TextButton(check) { Text("Retry") }
+                UpdateState.Idle, UpdateState.UpToDate -> TextButton(check) { Text("Check") }
                 else -> Unit
             }
         }
-        when (state) {
+        when (val s = state) {
             is UpdateState.Downloading -> {
                 Spacer(Modifier.height(12.dp))
-                val progress = state.progress
-                if (progress != null) {
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                } else {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
+                val progress = s.progress
+                if (progress != null) LinearProgressIndicator({ progress }, Modifier.fillMaxWidth())
+                else LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            is UpdateState.Available -> if (state.release.notes.isNotBlank()) {
+            is UpdateState.Available -> if (s.release.notes.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    state.release.notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 6,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 40.dp),
+                    s.release.notes, Modifier.padding(start = 40.dp), scheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall, maxLines = 6, overflow = TextOverflow.Ellipsis,
                 )
             }
             else -> Unit
@@ -367,140 +366,56 @@ private fun UpdateRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PreviewCard(
-    state: IslandUiState,
-    actions: IslandActions,
-    onEvent: (IslandEvent) -> Unit,
-    onMusic: () -> Unit,
-) {
-    Card(
-        shape = RoundedCornerShape(28.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-        BoxWithConstraints(
-            Modifier
-                .fillMaxWidth()
-                .padding(12.dp)
-                .height(156.dp)
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(22.dp)),
-        ) {
-            val width = maxWidth
-            LaunchedEffect(width) {
-                state.geometry = IslandGeometry(
-                    cameraWidth = 12.dp,
-                    cameraCenterX = width / 2,
-                    pillHeight = 30.dp,
-                    screenWidth = width,
-                )
-            }
-            Box(Modifier.fillMaxSize().padding(top = 8.dp)) {
-                Island(state, actions)
-                // The "camera" the capsule wraps around.
-                Box(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 9.dp)
-                        .size(12.dp)
-                        .background(Color(0xFF0E0E12), RoundedCornerShape(6.dp)),
-                )
-            }
-        }
-        FlowRow(
-            Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PreviewChip(Icons.Rounded.Notifications, "Notification") { onEvent(sampleNotification()) }
-            PreviewChip(Icons.Rounded.MusicNote, "Music") { onMusic() }
-            PreviewChip(Icons.Rounded.BatteryChargingFull, "Charging") { onEvent(IslandEvent.Charging(true, 64)) }
-            PreviewChip(Icons.Rounded.Bluetooth, "Bluetooth") { onEvent(IslandEvent.Bluetooth(true, "Pixel Buds Pro", true)) }
-            PreviewChip(Icons.Rounded.LockOpen, "Unlock") { onEvent(IslandEvent.Unlocked()) }
-        }
+private fun Section(title: String, content: @Composable () -> Unit) = Column {
+    val scheme = MaterialTheme.colorScheme
+    Text(title, Modifier.padding(start = 8.dp, bottom = 8.dp), scheme.primary, style = MaterialTheme.typography.titleSmall)
+    Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer)) {
+        Column(Modifier.padding(vertical = 4.dp)) { content() }
     }
 }
 
 @Composable
-private fun PreviewChip(icon: ImageVector, label: String, onClick: () -> Unit) {
-    AssistChip(
-        onClick = onClick,
-        label = { Text(label) },
-        leadingIcon = { Icon(icon, null, Modifier.size(AssistChipDefaults.IconSize)) },
-    )
-}
-
-@Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
-    Column {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
-        )
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        ) {
-            Column(Modifier.padding(vertical = 4.dp)) { content() }
-        }
-    }
-}
-
-@Composable
-private fun SetupRow(
-    icon: ImageVector,
-    title: String,
-    body: String,
-    done: Boolean,
-    action: String,
-    onClick: () -> Unit,
-) {
+private fun SetupRow(icon: ImageVector, title: String, body: String, done: Boolean, action: String, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            if (done) Icons.Rounded.CheckCircle else icon,
-            contentDescription = null,
-            tint = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Icon(if (done) Icons.Rounded.CheckCircle else icon, null, tint = if (done) scheme.primary else scheme.onSurfaceVariant)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(12.dp))
-        if (done) {
-            Text("On", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        } else {
-            FilledTonalButton(onClick = onClick) { Text(action) }
+        if (done) Text("On", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+        else FilledTonalButton(onClick = onClick) { Text(action) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> Choice(title: String, subtitle: String, options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) =
+    Column(Modifier.padding(16.dp)) {
+    Text(title, style = MaterialTheme.typography.titleMedium)
+    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(12.dp))
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = option == selected,
+                onClick = { onSelect(option) },
+                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+            ) { Text(label(option), maxLines = 1) }
         }
     }
 }
 
 @Composable
-private fun PrefSwitch(
-    icon: ImageVector?,
-    title: String,
-    initial: Boolean,
-    subtitle: String? = null,
-    onChange: (Boolean) -> Unit,
-) {
+private fun PrefSwitch(icon: ImageVector, title: String, initial: Boolean, onChange: (Boolean) -> Unit) {
     var checked by remember { mutableStateOf(initial) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(16.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(checked = checked, onCheckedChange = { checked = it; onChange(it) })
     }
 }
@@ -511,27 +426,3 @@ private fun isAccessibilityServiceEnabled(context: Context): Boolean {
     val ours = ComponentName(context, IslandAccessibilityService::class.java)
     return enabled.split(':').any { ComponentName.unflattenFromString(it) == ours }
 }
-
-private fun sampleNotification() = IslandEvent.Notification(
-    key = "preview",
-    packageName = "preview",
-    appLabel = "Messages",
-    title = "Sam",
-    text = "Are we still on for dinner tonight? I booked the place by the river 🍜",
-    appIcon = null,
-    largeIcon = null,
-    contentIntent = null,
-)
-
-private fun sampleMedia() = MediaInfo(
-    packageName = "preview",
-    appLabel = "Music",
-    title = "Midnight Drive",
-    artist = "The Placeholders",
-    art = null,
-    isPlaying = true,
-    durationMs = 214_000,
-    positionMs = 48_000,
-    positionUpdatedAt = SystemClock.elapsedRealtime(),
-    playbackSpeed = 1f,
-)

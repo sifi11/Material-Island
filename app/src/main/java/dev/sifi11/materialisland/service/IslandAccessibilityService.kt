@@ -3,24 +3,14 @@ package dev.sifi11.materialisland.service
 import android.accessibilityservice.AccessibilityService
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.content.SharedPreferences
+import android.content.*
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
-import android.os.BatteryManager
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
+import android.os.*
 import android.util.Log
-import android.view.Display
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.WindowInsets
-import android.view.WindowManager
+import android.view.*
+import android.view.WindowManager.LayoutParams as WindowParams
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import androidx.compose.runtime.snapshotFlow
@@ -28,44 +18,36 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import dev.sifi11.materialisland.island.Island
-import dev.sifi11.materialisland.island.IslandActions
-import dev.sifi11.materialisland.island.IslandBus
-import dev.sifi11.materialisland.island.IslandEvent
-import dev.sifi11.materialisland.island.IslandGeometry
-import dev.sifi11.materialisland.island.IslandPrefs
-import dev.sifi11.materialisland.island.IslandUiState
-import dev.sifi11.materialisland.island.MediaCommand
-import dev.sifi11.materialisland.island.MediaInfo
+import androidx.lifecycle.*
+import androidx.savedstate.*
+import dev.sifi11.materialisland.island.*
 import dev.sifi11.materialisland.media.PendingIntents
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Hosts the island. An accessibility overlay is the only window type a regular app can place
  * over the status bar and camera cutout (and over the lock screen), which is where the island
  * lives. The service does not inspect any accessibility events.
  */
-class IslandAccessibilityService : AccessibilityService(), IslandActions {
+class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedStateRegistryOwner {
 
     private lateinit var windowManager: WindowManager
     private lateinit var prefs: IslandPrefs
     private val scope = MainScope()
     private val state = IslandUiState()
-    private val lifecycleOwner = OverlayLifecycleOwner()
     private var root: FrameLayout? = null
-    private var layoutParams: WindowManager.LayoutParams? = null
+    private var layoutParams: WindowParams? = null
+
+    // Compose needs a lifecycle and saved-state owner; a window added from a service has neither.
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    private val savedState = SavedStateRegistryController.create(this)
+    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val savedStateRegistry get() = savedState.savedStateRegistry
 
     private val queue = Channel<IslandEvent>(capacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val dismissSignal = Channel<Unit>(Channel.CONFLATED)
@@ -75,7 +57,8 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions {
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            IslandPrefs.KEY_IDLE_PILL -> state.showIdlePill = prefs.showIdlePill
+            IslandPrefs.KEY_ALWAYS_VISIBLE -> state.alwaysVisible = prefs.alwaysVisible
+            IslandPrefs.KEY_SIZE -> state.size = prefs.size
             IslandPrefs.KEY_MEDIA -> onMedia(IslandBus.media.value)
         }
     }
@@ -84,9 +67,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions {
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
         override fun onDisplayRemoved(displayId: Int) = Unit
-        override fun onDisplayChanged(displayId: Int) {
-            if (displayId == Display.DEFAULT_DISPLAY) updateGeometry()
-        }
+        override fun onDisplayChanged(displayId: Int) = if (displayId == Display.DEFAULT_DISPLAY) updateGeometry() else Unit
     }
 
     private val systemReceiver = object : BroadcastReceiver() {
@@ -105,26 +86,28 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions {
         super.onServiceConnected()
         windowManager = getSystemService(WindowManager::class.java)
         prefs = IslandPrefs(this)
-        state.showIdlePill = prefs.showIdlePill
+        state.alwaysVisible = prefs.alwaysVisible
+        state.size = prefs.size
         prefs.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
 
         attachOverlay()
-        registerSystemReceiver()
+        val filter = IntentFilter().apply {
+            listOf(
+                Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED, Intent.ACTION_USER_PRESENT,
+                BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED,
+            ).forEach(::addAction)
+        }
+        ContextCompat.registerReceiver(this, systemReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
 
-        scope.launch {
-            IslandBus.events.collect { event -> if (prefs.allows(event)) queue.trySend(event) }
-        }
+        scope.launch { IslandBus.events.collect { if (prefs.allows(it)) queue.trySend(it) } }
         scope.launch { runQueue() }
         scope.launch { IslandBus.media.collect(::onMedia) }
-        scope.launch {
-            snapshotFlow { state.interactive }.distinctUntilChanged().collect(::setTouchable)
-        }
+        scope.launch { snapshotFlow { state.interactive }.distinctUntilChanged().collect(::setTouchable) }
         IslandBus.overlayRunning = true
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
@@ -135,7 +118,9 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions {
         if (::prefs.isInitialized) prefs.prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         root?.let { runCatching { windowManager.removeView(it) } }
         root = null
-        lifecycleOwner.destroy()
+        if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        }
         super.onDestroy()
     }
 
@@ -145,45 +130,33 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions {
         state.themeGeneration++
     }
 
-    // region Overlay window
-
     private fun attachOverlay() {
-        lifecycleOwner.start()
-        val composeView = ComposeView(this).apply {
-            setContent {
-                Island(
-                    state = state,
-                    actions = this@IslandAccessibilityService,
-                    onBoundsChanged = ::fitWindowTo,
-                )
-            }
-        }
+        savedState.performRestore(null)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         val container = object : FrameLayout(this) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-                if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-                    onTouchOutside()
-                    return false
-                }
-                return super.dispatchTouchEvent(ev)
+                if (ev.actionMasked != MotionEvent.ACTION_OUTSIDE) return super.dispatchTouchEvent(ev)
+                // A tap anywhere else folds an open music card back up.
+                if (state.mediaExpanded && state.current == null) setMediaExpanded(false)
+                return false
             }
         }
-        container.addView(composeView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        container.setViewTreeLifecycleOwner(lifecycleOwner)
-        container.setViewTreeSavedStateRegistryOwner(lifecycleOwner)
+        container.addView(ComposeView(this).apply {
+            setContent { Island(state, this@IslandAccessibilityService, onBoundsChanged = ::fitWindowTo) }
+        })
+        container.setViewTreeLifecycleOwner(this)
+        container.setViewTreeSavedStateRegistryOwner(this)
 
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+        val lp = WindowParams(
+            WindowParams.WRAP_CONTENT,
+            WindowParams.WRAP_CONTENT,
+            WindowParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowParams.FLAG_NOT_FOCUSABLE or WindowParams.FLAG_NOT_TOUCHABLE or WindowParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowParams.FLAG_LAYOUT_NO_LIMITS or WindowParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            layoutInDisplayCutoutMode = WindowParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             fitInsetsTypes = 0
             title = "MaterialIsland"
         }
@@ -199,40 +172,25 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions {
         val metrics = windowManager.currentWindowMetrics
         val bounds = metrics.bounds
         val density = resources.displayMetrics.density
-        val insets = metrics.windowInsets
-        val statusBarHeight = insets.getInsets(WindowInsets.Type.statusBars()).top
-        val cutout = insets.displayCutout?.boundingRectTop?.takeUnless { it.isEmpty }
-
-        val landscape = bounds.width() > bounds.height()
-        state.hidden = landscape
+        val statusBarHeight = metrics.windowInsets.getInsets(WindowInsets.Type.statusBars()).top
+        val cutout = metrics.windowInsets.displayCutout?.boundingRectTop?.takeUnless { it.isEmpty }
+        state.hidden = bounds.width() > bounds.height()
 
         val minPill = 28 * density
-        val maxPill = 40 * density
-        val cameraWidthPx: Float
-        val centerX: Float
-        val pillHeightPx: Float
-        val pillTopPx: Float
-        if (cutout != null) {
-            cameraWidthPx = cutout.width().toFloat()
-            centerX = cutout.exactCenterX()
-            pillHeightPx = (cutout.height() + 10 * density).coerceIn(minPill, maxPill)
-            pillTopPx = (cutout.exactCenterY() - pillHeightPx / 2).coerceAtLeast(2 * density)
-        } else {
-            // No cutout (or emulator): a small capsule in the middle of the status bar.
-            cameraWidthPx = 16 * density
-            centerX = bounds.exactCenterX()
-            pillHeightPx = minPill
-            pillTopPx = ((statusBarHeight - pillHeightPx) / 2).coerceAtLeast(4 * density)
-        }
-
+        val pillHeight = cutout?.let { (it.height() + 10 * density).coerceIn(minPill, 40 * density) } ?: minPill
         state.geometry = IslandGeometry(
-            cameraWidth = (cameraWidthPx / density).dp,
-            cameraCenterX = (centerX / density).dp,
-            pillHeight = (pillHeightPx / density).dp,
+            // No cutout (or emulator): a small capsule in the middle of the status bar.
+            cameraWidth = ((cutout?.width()?.toFloat() ?: (16 * density)) / density).dp,
+            cameraCenterX = ((cutout?.exactCenterX() ?: bounds.exactCenterX()) / density).dp,
+            pillHeight = (pillHeight / density).dp,
             screenWidth = (bounds.width() / density).dp,
         )
-        lp.y = pillTopPx.roundToInt()
-        if (applyLayout) root?.let { runCatching { windowManager.updateViewLayout(it, lp) } }
+        lp.y = if (cutout != null) {
+            (cutout.exactCenterY() - pillHeight / 2).coerceAtLeast(2 * density)
+        } else {
+            ((statusBarHeight - pillHeight) / 2).coerceAtLeast(4 * density)
+        }.roundToInt()
+        if (applyLayout) relayout()
     }
 
     /**
@@ -247,26 +205,21 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions {
         val w = ceil(width.value * density).toInt().coerceAtLeast(1)
         val h = ceil(height.value * density).toInt().coerceAtLeast(1)
         if (lp.x == x && lp.width == w && lp.height == h) return
-        lp.x = x
-        lp.width = w
-        lp.height = h
-        root?.let { runCatching { windowManager.updateViewLayout(it, lp) } }
+        lp.x = x; lp.width = w; lp.height = h
+        relayout()
     }
 
     private fun setTouchable(touchable: Boolean) {
         val lp = layoutParams ?: return
-        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val flag = WindowParams.FLAG_NOT_TOUCHABLE
         lp.flags = if (touchable) lp.flags and flag.inv() else lp.flags or flag
-        root?.let { runCatching { windowManager.updateViewLayout(it, lp) } }
+        relayout()
     }
 
-    private fun onTouchOutside() {
-        if (state.mediaExpanded && state.current == null) setMediaExpanded(false)
+    private fun relayout() {
+        val view = root ?: return
+        runCatching { windowManager.updateViewLayout(view, layoutParams) }
     }
-
-    // endregion
-
-    // region Event queue
 
     private suspend fun runQueue() {
         for (event in queue) {
@@ -274,8 +227,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions {
             state.current = event
             withTimeoutOrNull(event.durationMs) { dismissSignal.receive() }
             state.current = null
-            // Let the shrink animation breathe before the next pop.
-            delay(300)
+            delay(300) // let the shrink animation breathe before the next pop
         }
     }
 
@@ -291,10 +243,6 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions {
         dismissCurrent()
     }
 
-    // endregion
-
-    // region Media
-
     private fun onMedia(info: MediaInfo?) {
         val previous = state.media
         if (info == null || !prefs.media) {
@@ -307,17 +255,12 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions {
         state.media = info
         if (info.isPlaying) {
             mediaHideJob?.cancel()
-            val wasVisible = state.mediaVisible
-            state.mediaVisible = true
             val newTrack = previous == null || previous.title != info.title || previous.packageName != info.packageName
-            if (!wasVisible || newTrack) setMediaExpanded(true, autoCollapseMs = 4_000)
+            if (!state.mediaVisible || newTrack) setMediaExpanded(true, autoCollapseMs = 4_000)
+            state.mediaVisible = true
         } else if (mediaHideJob?.isActive != true) {
             // Keep the paused song around for a while so it can be resumed from the island.
-            mediaHideJob = scope.launch {
-                delay(20_000)
-                state.mediaVisible = false
-                state.mediaExpanded = false
-            }
+            mediaHideJob = scope.launch { delay(20_000); state.mediaVisible = false; state.mediaExpanded = false }
         }
     }
 
@@ -332,58 +275,30 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions {
     private fun setMediaExpanded(expanded: Boolean, autoCollapseMs: Long) {
         mediaCollapseJob?.cancel()
         state.mediaExpanded = expanded
-        if (expanded) {
-            mediaCollapseJob = scope.launch {
-                delay(autoCollapseMs)
-                state.mediaExpanded = false
-            }
-        }
+        if (expanded) mediaCollapseJob = scope.launch { delay(autoCollapseMs); state.mediaExpanded = false }
     }
 
-    // endregion
-
-    // region System events
-
-    private fun registerSystemReceiver() {
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_POWER_CONNECTED)
-            addAction(Intent.ACTION_POWER_DISCONNECTED)
-            addAction(Intent.ACTION_USER_PRESENT)
-            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
-            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
-        }
-        ContextCompat.registerReceiver(this, systemReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
-    }
-
-    private fun batteryLevel(): Int {
-        val battery = getSystemService(BatteryManager::class.java)
-        return battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
-    }
+    private fun batteryLevel(): Int =
+        getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
 
     private fun onBluetooth(intent: Intent, connected: Boolean) {
         val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
-        val address = device.address
         val now = SystemClock.elapsedRealtime()
-        val last = lastBluetoothEvent[address]
+        val last = lastBluetoothEvent[device.address]
         if (last != null && last.first == connected && now - last.second < 10_000) return
 
         val event = try {
             // Only paired devices: unpaired BLE gadgets connect and drop constantly.
             if (device.bondState != BluetoothDevice.BOND_BONDED) return
-            val name = device.alias ?: device.name ?: "Bluetooth device"
             val isAudio = device.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO
-            IslandEvent.Bluetooth(connected, name, isAudio)
+            IslandEvent.Bluetooth(connected, device.alias ?: device.name ?: "Bluetooth device", isAudio)
         } catch (e: SecurityException) {
             // BLUETOOTH_CONNECT not granted: still announce it, just without the name.
             IslandEvent.Bluetooth(connected, "Bluetooth device", isAudioDevice = false)
         }
-        lastBluetoothEvent[address] = connected to now
+        lastBluetoothEvent[device.address] = connected to now
         IslandBus.post(event)
     }
 
-    // endregion
-
-    private companion object {
-        const val TAG = "IslandService"
-    }
+    private companion object { const val TAG = "IslandService" }
 }

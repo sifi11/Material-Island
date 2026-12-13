@@ -50,7 +50,13 @@ Open **Material Island** and turn on:
 2. **Notifications & music**: notification access. This is what lets the island see new notifications and the active media session.
 3. **Bluetooth device names** (optional): the Nearby devices permission, so the island can say *which* headphones connected.
 
-Each kind of event can be switched off on the main screen. You can also keep a small black capsule around the camera all the time, and try every animation from the preview card.
+Tap the gear icon for **Settings**:
+
+- **Visibility**: *Always visible* keeps a small black capsule around the camera; *When needed* hides the island until something happens.
+- **Size**: *Small*, *Medium* or *Large*, for how far the compact island reaches beside the camera. Pick the largest that stays clear of your clock and status icons; changing it shows a sample at your camera.
+- **Pop out for**: switch each kind of event on or off.
+
+Every animation can be tried from the preview card at the top of both screens.
 
 ## How it works
 
@@ -59,9 +65,9 @@ Each kind of event can be switched off on the main screen. You can also keep a s
 | `service/IslandAccessibilityService` | Owns the overlay window, positions it on the camera cutout, queues events, and listens for charging, Bluetooth ACL and `USER_PRESENT` broadcasts |
 | `service/IslandNotificationListener` | Filters posted notifications (skips silent, ongoing, group-summary, media and DND-suppressed ones) and hosts the media tracker |
 | `media/MediaTracker` | Follows active `MediaSession`s, publishes what's playing and runs transport controls |
-| `island/IslandBus` | In-process flow between event sources and the overlay |
+| `island/IslandModel` | Events, settings, UI state and `IslandBus`, the in-process flow between event sources and the overlay |
 | `island/Island.kt` | The Compose UI: spring-animated capsule ↔ card morph, laid out around the camera |
-| `ui/MainActivity` | Setup, toggles, a live in-app preview and updates |
+| `ui/MainActivity` | Setup, settings, a live in-app preview and updates |
 | `update/Updater` | Checks GitHub's latest release and installs its APK through `PackageInstaller` |
 
 ## License
