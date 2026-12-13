@@ -19,11 +19,12 @@ data class IslandGeometry(
     val pillHeight: Dp,
     val screenWidth: Dp,
 ) {
-    /** Width of the island when fully expanded. */
-    val expandedWidth: Dp get() = minOf(screenWidth - EdgeMargin * 2, 440.dp)
+    /** Width of the island when fully expanded: a card, not a banner across the screen. */
+    val expandedWidth: Dp get() = minOf(screenWidth - EdgeMargin * 2, screenWidth * 0.8f, MaxExpandedWidth)
 
     companion object {
         val EdgeMargin = 8.dp
+        val MaxExpandedWidth = 320.dp
         val Default = IslandGeometry(cameraWidth = 24.dp, cameraCenterX = 196.dp, pillHeight = 32.dp, screenWidth = 392.dp)
     }
 }
