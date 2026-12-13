@@ -16,7 +16,7 @@ The island uses your wallpaper's dynamic colors (Android 12+), follows the camer
 
 ## Install
 
-Grab `material-island-debug` from the latest [Build workflow run](../../actions/workflows/build.yml), or build it yourself:
+Download the APK from the latest [release](../../releases/latest), or a debug build (`material-island-debug`) from the latest [Build workflow run](../../actions/workflows/build.yml), or build it yourself:
 
 ```sh
 ./gradlew assembleDebug
@@ -24,6 +24,20 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Requires Android 12 (API 31) or newer. Building needs JDK 17+ and the Android SDK (platform 36).
+
+### Making a release
+
+Push a tag like `v0.2.0`, or run the [Release workflow](../../actions/workflows/release.yml) with a version. It builds a minified release APK, signs it, and publishes it as a GitHub release with generated notes. The tag sets `versionName`; the run number sets `versionCode`.
+
+Signing uses these repository secrets, so every release can update the last one:
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | The PKCS12 keystore, base64-encoded |
+| `ANDROID_KEYSTORE_PASSWORD` | Its password (also the key's) |
+| `ANDROID_KEY_ALIAS` | The key's alias |
+
+Without them the APK is signed with the runner's throwaway debug key: it installs, but won't update over a release signed differently.
 
 ## Setup
 
