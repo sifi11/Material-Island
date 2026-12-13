@@ -56,9 +56,9 @@ object Updater {
         _state.value = try {
             val release = fetchLatest()
             when {
-                release == null -> UpdateState.UpToDate
-                isNewer(release.version, installedVersion(context)) -> UpdateState.Available(release)
-                else -> UpdateState.UpToDate
+                // No release, or not newer than what is installed, means nothing to show.
+                release == null || !isNewer(release.version, installedVersion(context)) -> UpdateState.UpToDate
+                else -> UpdateState.Available(release)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Update check failed", e)
@@ -81,9 +81,8 @@ object Updater {
             sessionId = installer.createSession(params)
             installer.openSession(sessionId).use { session ->
                 withContext(Dispatchers.IO) { download(release, session) }
-                val intent = Intent(app, InstallStatusReceiver::class.java)
                 val pending = PendingIntent.getBroadcast(
-                    app, sessionId, intent,
+                    app, sessionId, Intent(app, InstallStatusReceiver::class.java),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                 )
                 _state.value = UpdateState.Installing(release)
@@ -115,12 +114,9 @@ object Updater {
                         if (read < 0) break
                         out.write(buffer, 0, read)
                         written += read
-                        if (total > 0) {
-                            val percent = (written * 100 / total).toInt()
-                            if (percent != lastReported) {
-                                lastReported = percent
-                                _state.value = UpdateState.Downloading(release, written.toFloat() / total)
-                            }
+                        if (total > 0) (written * 100 / total).toInt().takeIf { it != lastReported }?.let { percent ->
+                            lastReported = percent
+                            _state.value = UpdateState.Downloading(release, written.toFloat() / total)
                         }
                     }
                     session.fsync(out)
