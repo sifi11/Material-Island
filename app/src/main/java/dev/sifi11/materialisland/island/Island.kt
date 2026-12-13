@@ -106,7 +106,10 @@ private sealed interface IslandContent {
     data object MediaExpanded : IslandContent
 }
 
-private val CompactSideWidth = 96.dp
+/** Room on each side of the camera in a compact island: just enough for an icon or a short label. */
+private val CompactSideWidth = 52.dp
+/** Compact events with a word or a device name on the right get a little more. */
+private val CompactLabelSideWidth = 72.dp
 private val NotificationBodyHeight = 84.dp
 private val MediaBodyHeight = 100.dp
 private val ChargingGreen = Color(0xFF7DDC8E)
@@ -253,14 +256,15 @@ private fun IslandSurface(
 
 /** Size of the island for [content], centered on the camera but kept fully on screen. */
 private fun boxFor(content: IslandContent, g: IslandGeometry): IslandBox {
-    val compactWidth = min(g.cameraWidth + CompactSideWidth * 2, g.expandedWidth)
+    fun compact(side: Dp) = min(g.cameraWidth + side * 2, g.expandedWidth)
     val (w, h) = when (content) {
         IslandContent.Idle -> max(g.pillHeight, g.cameraWidth + 12.dp) to g.pillHeight
-        IslandContent.MediaCompact -> compactWidth to g.pillHeight
+        IslandContent.MediaCompact -> compact(CompactSideWidth) to g.pillHeight
         IslandContent.MediaExpanded -> g.expandedWidth to g.pillHeight + MediaBodyHeight
         is IslandContent.Event -> when (content.event) {
             is IslandEvent.Notification -> g.expandedWidth to g.pillHeight + NotificationBodyHeight
-            else -> compactWidth to g.pillHeight
+            is IslandEvent.Charging -> compact(CompactSideWidth) to g.pillHeight
+            else -> compact(CompactLabelSideWidth) to g.pillHeight
         }
     }
     val minCenter = IslandGeometry.EdgeMargin + w / 2
@@ -293,7 +297,7 @@ private fun CompactRow(
     geometry: IslandGeometry,
     left: @Composable () -> Unit,
     right: @Composable () -> Unit,
-) = SplitAroundCamera(geometry, horizontalPadding = 10.dp, gap = 4.dp, left = left, right = right)
+) = SplitAroundCamera(geometry, horizontalPadding = 8.dp, gap = 4.dp, left = left, right = right)
 
 @Composable
 private fun SplitAroundCamera(
@@ -310,7 +314,7 @@ private fun SplitAroundCamera(
         val cameraRight = cameraX + geometry.cameraWidth / 2 + gap
         val leftSpace = cameraLeft - horizontalPadding
         val rightSpace = maxWidth - cameraRight - horizontalPadding
-        if (leftSpace >= 32.dp) {
+        if (leftSpace >= 20.dp) {
             Box(
                 Modifier
                     .align(Alignment.CenterStart)
@@ -423,7 +427,7 @@ private fun CameraRow(
     right: @Composable () -> Unit,
 ) = SplitAroundCamera(
     geometry,
-    horizontalPadding = 18.dp,
+    horizontalPadding = 16.dp,
     gap = 6.dp,
     modifier = Modifier
         .fillMaxWidth()
@@ -457,13 +461,13 @@ private fun NotificationContent(event: IslandEvent.Notification, geometry: Islan
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 18.dp, top = 4.dp),
+                .padding(start = 14.dp, end = 16.dp, top = 4.dp),
             verticalAlignment = Alignment.Top,
         ) {
             val avatar = event.largeIcon ?: event.appIcon
             Box(
                 Modifier
-                    .size(44.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(scheme.primaryContainer),
                 contentAlignment = Alignment.Center,
@@ -519,16 +523,16 @@ private fun MediaExpandedContent(media: MediaInfo, geometry: IslandGeometry, act
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(start = 14.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AlbumArt(
                 media.art,
-                size = 52.dp,
+                size = 48.dp,
                 corner = 14.dp,
                 modifier = Modifier.clickable { actions.media(MediaCommand.OpenApp) },
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     media.title,
@@ -547,7 +551,7 @@ private fun MediaExpandedContent(media: MediaInfo, geometry: IslandGeometry, act
                     )
                 }
             }
-            IconButton(onClick = { actions.media(MediaCommand.Previous) }) {
+            IconButton(onClick = { actions.media(MediaCommand.Previous) }, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Rounded.SkipPrevious, "Previous", tint = scheme.onSurface)
             }
             FilledIconButton(
@@ -562,7 +566,7 @@ private fun MediaExpandedContent(media: MediaInfo, geometry: IslandGeometry, act
                     if (media.isPlaying) "Pause" else "Play",
                 )
             }
-            IconButton(onClick = { actions.media(MediaCommand.Next) }) {
+            IconButton(onClick = { actions.media(MediaCommand.Next) }, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Rounded.SkipNext, "Next", tint = scheme.onSurface)
             }
         }

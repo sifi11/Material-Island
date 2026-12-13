@@ -23,6 +23,8 @@ Download the APK from the latest [release](../../releases/latest), or a debug bu
 adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
+Once installed, the app checks GitHub for new releases each time you open it and can update itself from the **Updates** section (Android asks you to allow installing apps the first time, and to confirm each update).
+
 Requires Android 12 (API 31) or newer. Building needs JDK 17+ and the Android SDK (platform 36).
 
 ### Making a release
@@ -59,7 +61,8 @@ Each kind of event can be switched off on the main screen. You can also keep a s
 | `media/MediaTracker` | Follows active `MediaSession`s, publishes what's playing and runs transport controls |
 | `island/IslandBus` | In-process flow between event sources and the overlay |
 | `island/Island.kt` | The Compose UI: spring-animated capsule ↔ card morph, laid out around the camera |
-| `ui/MainActivity` | Setup, toggles and a live in-app preview |
+| `ui/MainActivity` | Setup, toggles, a live in-app preview and updates |
+| `update/Updater` | Checks GitHub's latest release and installs its APK through `PackageInstaller` |
 
 ## License
 

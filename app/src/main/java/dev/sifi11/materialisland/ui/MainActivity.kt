@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Card
@@ -48,6 +50,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -57,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +88,8 @@ import dev.sifi11.materialisland.island.MediaCommand
 import dev.sifi11.materialisland.island.MediaInfo
 import dev.sifi11.materialisland.service.IslandAccessibilityService
 import dev.sifi11.materialisland.ui.theme.MaterialIslandTheme
+import dev.sifi11.materialisland.update.UpdateState
+import dev.sifi11.materialisland.update.Updater
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -126,6 +133,20 @@ private fun SetupScreen(resumeCount: Int) {
     }
     val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         bluetoothGranted = it
+    }
+
+    val updateState by Updater.state.collectAsState()
+    LaunchedEffect(Unit) { Updater.check(context) }
+    fun installUpdate(release: dev.sifi11.materialisland.update.Release) {
+        // Android only lets an app install packages once the user allows it for that app.
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
+            )
+            scope.launch { snackbar.showSnackbar("Allow Material Island to install apps, then tap Update again") }
+            return
+        }
+        scope.launch { Updater.install(context, release) }
     }
 
     // In-app preview of the island, so it can be tried before anything is enabled.
@@ -250,6 +271,17 @@ private fun SetupScreen(resumeCount: Int) {
                 }
             }
             item {
+                Section("Updates") {
+                    UpdateRow(
+                        state = updateState,
+                        installedVersion = remember { Updater.installedVersion(context) },
+                        onCheck = { scope.launch { Updater.check(context) } },
+                        onInstall = ::installUpdate,
+                        onOpenPage = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) },
+                    )
+                }
+            }
+            item {
                 Text(
                     "Tap the island to open what it shows, swipe it up to dismiss, and long-press music to open the player.",
                     style = MaterialTheme.typography.bodySmall,
@@ -257,6 +289,80 @@ private fun SetupScreen(resumeCount: Int) {
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun UpdateRow(
+    state: UpdateState,
+    installedVersion: String,
+    onCheck: () -> Unit,
+    onInstall: (dev.sifi11.materialisland.update.Release) -> Unit,
+    onOpenPage: (String) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                if (state is UpdateState.UpToDate) Icons.Rounded.CheckCircle else Icons.Rounded.SystemUpdate,
+                contentDescription = null,
+                tint = if (state is UpdateState.Available) scheme.primary else scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                val title = when (state) {
+                    is UpdateState.Available -> "Version ${state.release.version} is available"
+                    is UpdateState.Downloading -> "Downloading ${state.release.version}…"
+                    is UpdateState.Installing -> "Installing ${state.release.version}…"
+                    UpdateState.Checking -> "Checking for updates…"
+                    UpdateState.UpToDate -> "You're up to date"
+                    else -> "App updates"
+                }
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (state is UpdateState.Failed) state.message else "Installed: $installedVersion",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state is UpdateState.Failed) scheme.error else scheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            when (state) {
+                is UpdateState.Available -> FilledTonalButton(onClick = { onInstall(state.release) }) { Text("Update") }
+                is UpdateState.Failed -> {
+                    val release = state.release
+                    if (release != null) {
+                        TextButton(onClick = { onOpenPage(release.pageUrl) }) { Text("Open page") }
+                    } else {
+                        TextButton(onClick = onCheck) { Text("Retry") }
+                    }
+                }
+                UpdateState.Idle, UpdateState.UpToDate -> TextButton(onClick = onCheck) { Text("Check") }
+                else -> Unit
+            }
+        }
+        when (state) {
+            is UpdateState.Downloading -> {
+                Spacer(Modifier.height(12.dp))
+                val progress = state.progress
+                if (progress != null) {
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+            is UpdateState.Available -> if (state.release.notes.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    state.release.notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 6,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 40.dp),
+                )
+            }
+            else -> Unit
         }
     }
 }
