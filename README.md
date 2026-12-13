@@ -1,0 +1,52 @@
+# Material Island
+
+A Material You "dynamic island" for Android. A capsule wraps your front camera and pops out to show:
+
+- **Notifications**: app, sender and message. Tap to open, swipe up to dismiss.
+- **Music**: album art and a live equalizer while something plays. Tap for play/pause, skip and a progress bar; long-press to open the player.
+- **Charging** started or stopped, with the battery percentage.
+- **Bluetooth** devices connecting or disconnecting, with the device's name.
+- **Unlocking** your phone.
+
+The island uses your wallpaper's dynamic colors (Android 12+), follows the camera cutout wherever it is (centered punch-hole, notch or corner camera), and also works on the lock screen.
+
+| Notification | Music | Unlock |
+| --- | --- | --- |
+| ![Notification](docs/notification.png) | ![Music](docs/music.png) | ![Unlock](docs/unlock.png) |
+
+## Install
+
+Grab `material-island-debug` from the latest [Build workflow run](../../actions/workflows/build.yml), or build it yourself:
+
+```sh
+./gradlew assembleDebug
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+Requires Android 12 (API 31) or newer. Building needs JDK 17+ and the Android SDK (platform 36).
+
+## Setup
+
+Open **Material Island** and turn on:
+
+1. **Show the island**: Settings › Accessibility › Material Island. An accessibility overlay is the only kind of window an app can draw over the status bar and camera cutout, and over the lock screen. The service doesn't read any screen content.
+   - Sideloaded apps on Android 13+ get a greyed-out switch at first. Go to *App info › ⋮ › Allow restricted settings*, then try again.
+2. **Notifications & music**: notification access. This is what lets the island see new notifications and the active media session.
+3. **Bluetooth device names** (optional): the Nearby devices permission, so the island can say *which* headphones connected.
+
+Each kind of event can be switched off on the main screen. You can also keep a small black capsule around the camera all the time, and try every animation from the preview card.
+
+## How it works
+
+| Piece | Role |
+| --- | --- |
+| `service/IslandAccessibilityService` | Owns the overlay window, positions it on the camera cutout, queues events, and listens for charging, Bluetooth ACL and `USER_PRESENT` broadcasts |
+| `service/IslandNotificationListener` | Filters posted notifications (skips silent, ongoing, group-summary, media and DND-suppressed ones) and hosts the media tracker |
+| `media/MediaTracker` | Follows active `MediaSession`s, publishes what's playing and runs transport controls |
+| `island/IslandBus` | In-process flow between event sources and the overlay |
+| `island/Island.kt` | The Compose UI: spring-animated capsule ↔ card morph, laid out around the camera |
+| `ui/MainActivity` | Setup, toggles and a live in-app preview |
+
+## License
+
+MIT
