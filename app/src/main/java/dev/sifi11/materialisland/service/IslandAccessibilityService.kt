@@ -60,6 +60,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             IslandPrefs.KEY_ALWAYS_VISIBLE -> state.alwaysVisible = prefs.alwaysVisible
             IslandPrefs.KEY_SIZE -> state.size = prefs.size
             IslandPrefs.KEY_MEDIA -> onMedia(IslandBus.media.value)
+            IslandPrefs.KEY_REPLACE_POPUPS, IslandPrefs.KEY_NOTIFICATIONS -> syncSystemPopups()
         }
     }
 
@@ -104,6 +105,8 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         scope.launch { runQueue() }
         scope.launch { IslandBus.media.collect(::onMedia) }
         scope.launch { snapshotFlow { state.interactive }.distinctUntilChanged().collect(::setTouchable) }
+        // In landscape the island hides, so the system's own pop-ups come back there.
+        scope.launch { snapshotFlow { state.hidden }.distinctUntilChanged().collect { syncSystemPopups() } }
         IslandBus.overlayRunning = true
     }
 
@@ -113,6 +116,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
     override fun onDestroy() {
         IslandBus.overlayRunning = false
         scope.cancel()
+        if (::prefs.isInitialized) SystemPopups.sync(this, prefs, islandActive = false)
         runCatching { unregisterReceiver(systemReceiver) }
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
         if (::prefs.isInitialized) prefs.prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
@@ -161,9 +165,12 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             title = "MaterialIsland"
         }
         layoutParams = lp
-        root = container
         updateGeometry(applyLayout = false)
-        windowManager.addView(container, lp)
+        // The token can already be gone if Android is unbinding the service (app update, permission change);
+        // it binds again moments later, so skip this time rather than crash.
+        runCatching { windowManager.addView(container, lp) }
+            .onSuccess { root = container }
+            .onFailure { Log.w(TAG, "Couldn't add the island window", it) }
     }
 
     /** Centers the island on the camera cutout and sizes it to wrap around it. */
@@ -215,6 +222,8 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         lp.flags = if (touchable) lp.flags and flag.inv() else lp.flags or flag
         relayout()
     }
+
+    private fun syncSystemPopups() = SystemPopups.sync(this, prefs, islandActive = !state.hidden)
 
     private fun relayout() {
         val view = root ?: return

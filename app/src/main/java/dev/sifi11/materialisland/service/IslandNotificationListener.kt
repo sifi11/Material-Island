@@ -10,6 +10,7 @@ import android.service.notification.StatusBarNotification
 import androidx.core.graphics.drawable.toBitmap
 import dev.sifi11.materialisland.island.IslandBus
 import dev.sifi11.materialisland.island.IslandEvent
+import dev.sifi11.materialisland.island.IslandPrefs
 import dev.sifi11.materialisland.media.MediaTracker
 
 /**
@@ -27,11 +28,13 @@ class IslandNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         mediaTracker = MediaTracker(this, ComponentName(this, IslandNotificationListener::class.java))
             .also(MediaTracker::start)
+        SystemPopups.sync(this, IslandPrefs(this), IslandBus.overlayRunning)
     }
 
     override fun onListenerDisconnected() {
         mediaTracker?.stop()
         mediaTracker = null
+        SystemPopups.sync(this, IslandPrefs(this), IslandBus.overlayRunning)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) { toEvent(sbn)?.let(IslandBus::post) }
