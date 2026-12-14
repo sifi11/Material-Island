@@ -10,7 +10,7 @@ A Material You "dynamic island" for Android. A small capsule wraps your front ca
 - **Low battery**: a flashing, nearly empty battery and a pulsing "!".
 - **Ring, vibrate or silent**: a swinging bell and sound waves, a buzzing phone and zigzags, or a muted bell and speaker.
 
-The app and the island are styled with Material 3 Expressive and use your wallpaper's dynamic colors (Android 12+), follows the camera cutout wherever it is (centered punch-hole, notch or corner camera), or wherever you tell it your camera is, and also works on the lock screen.
+The app and the island are styled with Material 3 Expressive in your wallpaper's dynamic colors (Android 12+). The island follows the camera cutout wherever it is (centered punch-hole, notch or corner camera), or wherever you tell it your camera is, and also works on the lock screen.
 
 | Notification | Music | Unlock |
 | --- | --- | --- |
