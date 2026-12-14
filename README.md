@@ -31,15 +31,15 @@ Requires Android 12 (API 31) or newer. Building needs JDK 17+ and the Android SD
 
 Push a tag like `v0.2.0`, or run the [Release workflow](../../actions/workflows/release.yml) with a version. It builds a minified release APK, signs it, and publishes it as a GitHub release with generated notes. The tag sets `versionName`; the run number sets `versionCode`.
 
-Signing uses these repository secrets, so every release can update the last one:
+Every release is signed with the key in `signing/release.p12` (password and alias `material-island`), so each one installs over the last and the in-app updater works. That key is public on purpose, so builds need no setup. The catch is that anyone can sign an APK with it that Android would accept as an update to Material Island, so only install APKs from this repo's releases.
+
+To sign with a private key instead, set these repository secrets. Releases signed with a different key can't update ones signed with this key, so you'd need to uninstall once after switching.
 
 | Secret | Value |
 | --- | --- |
 | `ANDROID_KEYSTORE_BASE64` | The PKCS12 keystore, base64-encoded |
 | `ANDROID_KEYSTORE_PASSWORD` | Its password (also the key's) |
 | `ANDROID_KEY_ALIAS` | The key's alias |
-
-Without them the APK is signed with the runner's throwaway debug key: it installs, but won't update over a release signed differently.
 
 ## Setup
 
@@ -54,7 +54,7 @@ Tap the gear icon for **Settings**:
 
 - **Visibility**: *Always visible* keeps a small black capsule around the camera; *When needed* hides the island until something happens.
 - **Size**: *Small*, *Medium* or *Large*, for how far the compact island reaches beside the camera. Pick the largest that stays clear of your clock and status icons; changing it shows a sample at your camera.
-- **Pop out for**: switch each kind of event on or off.
+- **Pop out for**: switch each kind of event on or off: notifications, music, charging, Bluetooth, unlocking, low battery (at 20%, 10% and 5% while unplugged) and switching between ring, vibrate and silent.
 - **Hide Android's own pop-ups** (optional): while the island is on, new notifications pop out only from the island (they still go to the notification shade). Android only lets an app change this after a one-time command from a computer with USB debugging:
 
   ```sh
@@ -65,11 +65,18 @@ Tap the gear icon for **Settings**:
 
 Every animation can be tried from the preview card at the top of both screens.
 
+### Gestures
+
+- **Tap** a notification to open it, or tap one of its buttons (such as *Mark as read*) to use it without leaving what you're doing. Buttons that need typed replies aren't shown.
+- **Swipe up** to put the island away; **swipe down** on the music island to open it.
+- **Swipe left or right** on the music island to skip to the next or previous track.
+- **Long-press** the music island to open the music app.
+
 ## How it works
 
 | Piece | Role |
 | --- | --- |
-| `service/IslandAccessibilityService` | Owns the overlay window, positions it on the camera cutout, queues events, and listens for charging, Bluetooth ACL and `USER_PRESENT` broadcasts |
+| `service/IslandAccessibilityService` | Owns the overlay window, positions it on the camera cutout, queues events, and listens for charging, battery level, ringer mode, Bluetooth ACL and `USER_PRESENT` broadcasts |
 | `service/IslandNotificationListener` | Filters posted notifications (skips silent, ongoing, group-summary, media and DND-suppressed ones) and hosts the media tracker |
 | `media/MediaTracker` | Follows active `MediaSession`s, publishes what's playing and runs transport controls |
 | `island/IslandModel` | Events, settings, UI state and `IslandBus`, the in-process flow between event sources and the overlay |

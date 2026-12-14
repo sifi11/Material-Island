@@ -7,6 +7,7 @@ import android.content.*
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.os.*
 import android.util.Log
 import android.view.*
@@ -54,6 +55,8 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
     private var mediaHideJob: Job? = null
     private var mediaCollapseJob: Job? = null
     private val lastBluetoothEvent = HashMap<String, Pair<Boolean, Long>>()
+    private var lastBatteryPercent = -1
+    private var lastRinger: RingerMode? = null
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
@@ -79,6 +82,10 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
                 Intent.ACTION_USER_PRESENT -> IslandBus.post(IslandEvent.Unlocked())
                 BluetoothDevice.ACTION_ACL_CONNECTED -> onBluetooth(intent, connected = true)
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> onBluetooth(intent, connected = false)
+                // Both are sticky: the first delivery is the current state, not a change.
+                Intent.ACTION_BATTERY_CHANGED -> onBatteryChanged(intent, initial = isInitialStickyBroadcast)
+                AudioManager.RINGER_MODE_CHANGED_ACTION ->
+                    onRingerChanged(intent.getIntExtra(AudioManager.EXTRA_RINGER_MODE, -1), initial = isInitialStickyBroadcast)
             }
         }
     }
@@ -96,6 +103,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             listOf(
                 Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED, Intent.ACTION_USER_PRESENT,
                 BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED,
+                Intent.ACTION_BATTERY_CHANGED, AudioManager.RINGER_MODE_CHANGED_ACTION,
             ).forEach(::addAction)
         }
         ContextCompat.registerReceiver(this, systemReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
@@ -252,6 +260,14 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         dismissCurrent()
     }
 
+    override fun runNotificationAction(action: NotificationAction) {
+        action.intent?.let { intent ->
+            runCatching { PendingIntents.sendAllowingBackgroundStart(intent) }
+                .onFailure { Log.w(TAG, "Couldn't run notification action", it) }
+        }
+        dismissCurrent()
+    }
+
     private fun onMedia(info: MediaInfo?) {
         val previous = state.media
         if (info == null || !prefs.media) {
@@ -290,6 +306,31 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
     private fun batteryLevel(): Int =
         getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
 
+    /** Warns once each time the battery drops past a [LowBatteryLevels] mark while unplugged. */
+    private fun onBatteryChanged(intent: Intent, initial: Boolean) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        if (level < 0 || scale <= 0) return
+        val percent = level * 100 / scale
+        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        val previous = lastBatteryPercent
+        lastBatteryPercent = percent
+        if (initial || plugged || previous < 0) return
+        if (LowBatteryLevels.any { percent <= it && previous > it }) IslandBus.post(IslandEvent.LowBattery(percent))
+    }
+
+    private fun onRingerChanged(value: Int, initial: Boolean) {
+        val mode = when (value) {
+            AudioManager.RINGER_MODE_NORMAL -> RingerMode.Ring
+            AudioManager.RINGER_MODE_VIBRATE -> RingerMode.Vibrate
+            AudioManager.RINGER_MODE_SILENT -> RingerMode.Silent
+            else -> return
+        }
+        val previous = lastRinger
+        lastRinger = mode
+        if (!initial && previous != null && previous != mode) IslandBus.post(IslandEvent.Ringer(mode))
+    }
+
     private fun onBluetooth(intent: Intent, connected: Boolean) {
         val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
         val now = SystemClock.elapsedRealtime()
@@ -309,5 +350,8 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         IslandBus.post(event)
     }
 
-    private companion object { const val TAG = "IslandService" }
+    private companion object {
+        const val TAG = "IslandService"
+        val LowBatteryLevels = listOf(20, 10, 5)
+    }
 }

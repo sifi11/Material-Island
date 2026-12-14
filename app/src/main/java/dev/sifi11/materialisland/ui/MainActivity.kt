@@ -212,6 +212,11 @@ private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPrevi
             PrefSwitch(Icons.Rounded.BatteryChargingFull, "Charging started or stopped", prefs.charging) { prefs.charging = it }
             PrefSwitch(Icons.Rounded.Bluetooth, "Bluetooth connected or disconnected", prefs.bluetooth) { prefs.bluetooth = it }
             PrefSwitch(Icons.Rounded.LockOpen, "Phone unlocked", prefs.unlock) { prefs.unlock = it }
+            PrefSwitch(
+                Icons.Rounded.BatteryAlert, "Low battery", prefs.lowBattery,
+                subtitle = "At 20%, 10% and 5% while not charging",
+            ) { prefs.lowBattery = it }
+            PrefSwitch(Icons.Rounded.Vibration, "Ring, vibrate or silent", prefs.ringer) { prefs.ringer = it }
         }
     }
     item {
@@ -277,6 +282,8 @@ private class IslandPreview(private val scope: CoroutineScope, prefs: IslandPref
 
     override fun openNotification(event: IslandEvent.Notification) = dismissCurrent()
 
+    override fun runNotificationAction(action: NotificationAction) = dismissCurrent()
+
     override fun media(command: MediaCommand) {
         val media = state.media ?: return
         if (command != MediaCommand.PlayPause) return
@@ -315,6 +322,7 @@ private fun PreviewCard(preview: IslandPreview, onEvent: (IslandEvent) -> Unit) 
                         key = "preview", packageName = "preview", appLabel = "Messages", title = "Sam",
                         text = "Are we still on for dinner tonight? I booked the place by the river 🍜",
                         appIcon = null, largeIcon = null, contentIntent = null,
+                        actions = listOf(NotificationAction("Mark as read", null), NotificationAction("Reply later", null)),
                     ),
                 )
             }
@@ -323,6 +331,8 @@ private fun PreviewCard(preview: IslandPreview, onEvent: (IslandEvent) -> Unit) 
             val context = LocalContext.current
             PreviewChip(Icons.Rounded.Bluetooth, "Bluetooth") { onEvent(sampleBluetooth(context)) }
             PreviewChip(Icons.Rounded.LockOpen, "Unlock") { onEvent(IslandEvent.Unlocked()) }
+            PreviewChip(Icons.Rounded.BatteryAlert, "Low battery") { onEvent(IslandEvent.LowBattery(15)) }
+            PreviewChip(Icons.Rounded.Vibration, "Vibrate") { onEvent(IslandEvent.Ringer(RingerMode.Vibrate)) }
         }
     }
 }
