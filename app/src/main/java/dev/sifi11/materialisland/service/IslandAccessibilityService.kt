@@ -29,6 +29,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.selects.select
 
 /**
  * Hosts the island. An accessibility overlay is the only window type a regular app can place
@@ -52,6 +53,8 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
 
     private val queue = Channel<IslandEvent>(capacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val dismissSignal = Channel<Unit>(Channel.CONFLATED)
+    private val expandSignal = Channel<Unit>(Channel.CONFLATED)
+    private var placingJob: Job? = null
     private var mediaHideJob: Job? = null
     private var mediaCollapseJob: Job? = null
     private val lastBluetoothEvent = HashMap<String, Pair<Boolean, Long>>()
@@ -64,6 +67,13 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             IslandPrefs.KEY_SIZE -> state.size = prefs.size
             IslandPrefs.KEY_MEDIA -> onMedia(IslandBus.media.value)
             IslandPrefs.KEY_REPLACE_POPUPS, IslandPrefs.KEY_NOTIFICATIONS -> syncSystemPopups()
+            in IslandPrefs.CameraKeys -> {
+                updateGeometry()
+                // Show the island where it now sits while it's being moved, even if it's normally hidden.
+                placingJob?.cancel()
+                state.placing = true
+                placingJob = scope.launch { delay(2_500); state.placing = false }
+            }
         }
     }
 
@@ -181,30 +191,26 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             .onFailure { Log.w(TAG, "Couldn't add the island window", it) }
     }
 
-    /** Centers the island on the camera cutout and sizes it to wrap around it. */
+    /**
+     * Centers the island on the camera and sizes it to wrap around it. The camera is the cutout
+     * Android reports (or the middle of the status bar without one), unless the user placed it by hand.
+     */
     private fun updateGeometry(applyLayout: Boolean = true) {
         val lp = layoutParams ?: return
-        val metrics = windowManager.currentWindowMetrics
-        val bounds = metrics.bounds
+        val bounds = windowManager.currentWindowMetrics.bounds
         val density = resources.displayMetrics.density
-        val statusBarHeight = metrics.windowInsets.getInsets(WindowInsets.Type.statusBars()).top
-        val cutout = metrics.windowInsets.displayCutout?.boundingRectTop?.takeUnless { it.isEmpty }
         state.hidden = bounds.width() > bounds.height()
 
-        val minPill = 28 * density
-        val pillHeight = cutout?.let { (it.height() + 10 * density).coerceIn(minPill, 40 * density) } ?: minPill
+        val camera = prefs.camera(CameraSpot.detect(windowManager, density))
+        val screenWidth = (bounds.width() / density).dp
+        val pillHeight = (camera.height + 10.dp).coerceIn(28.dp, 40.dp)
         state.geometry = IslandGeometry(
-            // No cutout (or emulator): a small capsule in the middle of the status bar.
-            cameraWidth = ((cutout?.width()?.toFloat() ?: (16 * density)) / density).dp,
-            cameraCenterX = ((cutout?.exactCenterX() ?: bounds.exactCenterX()) / density).dp,
-            pillHeight = (pillHeight / density).dp,
-            screenWidth = (bounds.width() / density).dp,
+            cameraWidth = camera.width,
+            cameraCenterX = screenWidth * camera.xFraction,
+            pillHeight = pillHeight,
+            screenWidth = screenWidth,
         )
-        lp.y = if (cutout != null) {
-            (cutout.exactCenterY() - pillHeight / 2).coerceAtLeast(2 * density)
-        } else {
-            ((statusBarHeight - pillHeight) / 2).coerceAtLeast(4 * density)
-        }.roundToInt()
+        lp.y = ((camera.centerY - pillHeight / 2).coerceAtLeast(2.dp).value * density).roundToInt()
         if (applyLayout) relayout()
     }
 
@@ -240,16 +246,34 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
 
     private suspend fun runQueue() {
         for (event in queue) {
-            dismissSignal.tryReceive() // drop a stale dismiss (channel is conflated)
+            dismissSignal.tryReceive() // drop stale signals (the channels are conflated)
+            expandSignal.tryReceive()
+            state.notificationExpanded = false
             state.current = event
-            withTimeoutOrNull(event.durationMs) { dismissSignal.receive() }
+            var timeout = event.durationMs
+            while (true) {
+                val expanded = withTimeoutOrNull(timeout) {
+                    select<Boolean> { dismissSignal.onReceive { false }; expandSignal.onReceive { true } }
+                }
+                if (expanded != true) break
+                // Opened to read: give it longer before putting it away.
+                timeout = ExpandedNotificationMs
+            }
             state.current = null
+            state.notificationExpanded = false
             delay(300) // let the shrink animation breathe before the next pop
         }
     }
 
     override fun dismissCurrent() {
         if (state.current != null) dismissSignal.trySend(Unit) else setMediaExpanded(false)
+    }
+
+    override fun expandNotification() {
+        if (state.current is IslandEvent.Notification) {
+            state.notificationExpanded = true
+            expandSignal.trySend(Unit)
+        }
     }
 
     override fun openNotification(event: IslandEvent.Notification) {
@@ -281,7 +305,8 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         if (info.isPlaying) {
             mediaHideJob?.cancel()
             val newTrack = previous == null || previous.title != info.title || previous.packageName != info.packageName
-            if (!state.mediaVisible || newTrack) setMediaExpanded(true, autoCollapseMs = 4_000)
+            // Music pops out compact (art beside the camera, equalizer on the other side); tap it for the controls.
+            if (newTrack) state.mediaExpanded = false
             state.mediaVisible = true
         } else if (mediaHideJob?.isActive != true) {
             // Keep the paused song around for a while so it can be resumed from the island.
@@ -353,5 +378,6 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
     private companion object {
         const val TAG = "IslandService"
         val LowBatteryLevels = listOf(20, 10, 5)
+        const val ExpandedNotificationMs = 8_000L
     }
 }

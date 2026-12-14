@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
@@ -33,6 +34,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -40,6 +42,7 @@ import dev.sifi11.materialisland.island.*
 import dev.sifi11.materialisland.service.IslandAccessibilityService
 import dev.sifi11.materialisland.service.SystemPopups
 import dev.sifi11.materialisland.update.*
+import kotlin.math.abs
 import kotlinx.coroutines.*
 
 class MainActivity : ComponentActivity() {
@@ -72,7 +75,11 @@ private fun App(resumeCount: Int) {
     var inSettings by rememberSaveable { mutableStateOf(false) }
     BackHandler(inSettings) { inSettings = false }
 
+    val detectedCamera = remember(resumeCount) {
+        CameraSpot.detect(context.getSystemService(WindowManager::class.java), context.resources.displayMetrics.density)
+    }
     val preview = remember { IslandPreview(scope, prefs) }
+    LaunchedEffect(detectedCamera) { preview.detectedCamera = detectedCamera }
     // If the island stopped without cleaning up (crash, force stop), give the system its pop-ups back.
     LaunchedEffect(resumeCount) { if (!IslandBus.overlayRunning) SystemPopups.sync(context, prefs, islandActive = false) }
     fun tryEvent(event: IslandEvent) {
@@ -114,7 +121,7 @@ private fun App(resumeCount: Int) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 item { PreviewCard(preview, onEvent = ::tryEvent) }
-                if (settings) settingsItems(prefs, preview, resumeCount) else homeItems(resumeCount, snackbar)
+                if (settings) settingsItems(prefs, preview, resumeCount, detectedCamera) else homeItems(resumeCount, snackbar)
             }
         }
     }
@@ -155,8 +162,8 @@ private fun LazyListScope.homeItems(resumeCount: Int, snackbar: SnackbarHostStat
     item { UpdatesSection(snackbar) }
     item {
         Text(
-            "Tap the island to open what it shows, swipe it up to dismiss, and long-press music to open the player. " +
-                "Choose when the island shows and how wide it gets in Settings.",
+            "Tap the island to open what it shows, swipe it up to dismiss, swipe a notification down to read it, " +
+                "and long-press music to open the player. Choose where your camera is, when the island shows and how big it gets in Settings.",
             Modifier.padding(horizontal = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -172,7 +179,8 @@ private fun sampleBluetooth(context: Context): IslandEvent.Bluetooth {
     return IslandEvent.Bluetooth(true, name ?: "Headphones", isAudioDevice = true)
 }
 
-private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPreview, resumeCount: Int) {
+private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPreview, resumeCount: Int, detected: CameraSpot) {
+    item { CameraSection(prefs, preview, detected) }
     item {
         Section("Island") {
             var alwaysVisible by remember { mutableStateOf(prefs.alwaysVisible) }
@@ -192,13 +200,13 @@ private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPrevi
             val context = LocalContext.current
             Choice(
                 "Size",
-                "How far the island reaches beside the camera. Pick the largest that stays clear of your clock and status icons.",
+                "How big the symbols beside the camera are. Pick the largest that stays clear of your clock and status icons.",
                 options = IslandSize.entries, selected = size, label = { it.name },
             ) {
                 size = it
                 prefs.size = it
                 preview.state.size = it
-                // Show the widest compact island so the fit can be judged at the real camera too.
+                // Show a sample so the fit can be judged at the real camera too.
                 val sample = sampleBluetooth(context)
                 preview.show(sample)
                 if (IslandBus.overlayRunning) IslandBus.post(sample)
@@ -244,17 +252,108 @@ private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPrevi
     }
 }
 
+/**
+ * Where the island grows from: the camera cutout Android reports, or a spot set by hand for
+ * phones where that's wrong or missing. While a slider moves, the island at the real camera is
+ * outlined so it can be lined up with the lens.
+ */
+@Composable
+private fun CameraSection(prefs: IslandPrefs, preview: IslandPreview, detected: CameraSpot) = Section("Camera") {
+    var custom by remember { mutableStateOf(prefs.cameraCustom) }
+    var spot by remember { mutableStateOf(prefs.customCamera ?: detected) }
+    fun save(new: CameraSpot) {
+        spot = new
+        prefs.customCamera = new
+        preview.customCamera = new.takeIf { custom }
+        preview.place()
+    }
+    Choice(
+        "Camera position",
+        if (custom) "Move the island until it sits right on your front camera"
+        else "Uses the camera cutout your phone reports. Pick Custom if the island isn't on your camera.",
+        options = listOf(false, true), selected = custom, label = { if (it) "Custom" else "Automatic" },
+    ) {
+        custom = it
+        prefs.cameraCustom = it
+        if (it && prefs.customCamera == null) prefs.customCamera = spot
+        preview.customCamera = if (it) spot else null
+        preview.place()
+    }
+    AnimatedVisibility(custom) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+            CameraSlider(
+                Icons.Rounded.SwapHoriz, "Left to right", "${(spot.xFraction * 100).toInt()}%",
+                spot.xFraction, 0f..1f,
+            ) { save(spot.copy(xFraction = it)) }
+            CameraSlider(
+                Icons.Rounded.SwapVert, "From the top", "${spot.centerY.value.toInt()} dp",
+                spot.centerY.value, CameraSpot.DownRange,
+            ) { save(spot.copy(centerY = it.dp)) }
+            CameraSlider(
+                Icons.Rounded.CameraFront, "Camera size", "${spot.width.value.toInt()} dp",
+                spot.width.value, CameraSpot.SizeRange,
+            ) { save(spot.copy(width = it.dp, height = it.dp)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Left" to 0.12f, "Center" to 0.5f, "Right" to 0.88f).forEach { (label, x) ->
+                    FilterChip(
+                        selected = abs(spot.xFraction - x) < 0.005f,
+                        onClick = { save(spot.copy(xFraction = x)) },
+                        label = { Text(label) },
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton({ save(detected) }) { Text("Reset") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraSlider(
+    icon: ImageVector, title: String, value: String, current: Float, range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+) = Column {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(8.dp))
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(value, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Slider(current.coerceIn(range.start, range.endInclusive), onChange, valueRange = range)
+}
+
 /** Drives the in-app island, so every animation can be tried before anything is enabled. */
 private class IslandPreview(private val scope: CoroutineScope, prefs: IslandPrefs) : IslandActions {
     val state = IslandUiState().apply {
         alwaysVisible = prefs.alwaysVisible
         size = prefs.size
     }
+    /** The camera cutout Android reports, and the user's own camera spot when they've set one. */
+    var detectedCamera by mutableStateOf<CameraSpot?>(null)
+    var customCamera by mutableStateOf(prefs.customCamera?.takeIf { prefs.cameraCustom })
+    /** Across the preview, where the "camera" sits, mirroring where it is on the phone. */
+    val cameraFraction: Float get() = (customCamera ?: detectedCamera)?.xFraction ?: 0.5f
     private var job: Job? = null
+    private var placingJob: Job? = null
 
     fun show(event: IslandEvent) {
         job?.cancel()
+        state.notificationExpanded = false
         job = scope.launch { state.current = event; delay(event.durationMs); state.current = null }
+    }
+
+    /** Outlines the island for a moment, as the real one is while its camera spot changes. */
+    fun place() {
+        placingJob?.cancel()
+        state.placing = true
+        placingJob = scope.launch { delay(2_500); state.placing = false }
+    }
+
+    override fun expandNotification() {
+        val event = state.current as? IslandEvent.Notification ?: return
+        job?.cancel()
+        state.notificationExpanded = true
+        job = scope.launch { delay(8_000); if (state.current == event) state.current = null }
     }
 
     fun playMusic() {
@@ -266,11 +365,10 @@ private class IslandPreview(private val scope: CoroutineScope, prefs: IslandPref
             positionUpdatedAt = SystemClock.elapsedRealtime(), playbackSpeed = 1f,
         )
         state.mediaVisible = true
-        state.mediaExpanded = true
+        state.mediaExpanded = false
         job = scope.launch {
-            delay(4_000)
+            delay(10_000)
             state.mediaExpanded = false
-            delay(6_000)
             state.mediaVisible = false
         }
     }
@@ -304,14 +402,15 @@ private fun PreviewCard(preview: IslandPreview, onEvent: (IslandEvent) -> Unit) 
         val stage = Modifier.fillMaxWidth().padding(12.dp).height(156.dp)
         BoxWithConstraints(stage.background(scheme.surfaceContainerHighest, RoundedCornerShape(22.dp))) {
             val width = maxWidth
-            LaunchedEffect(width) {
+            val cameraX = width * preview.cameraFraction
+            LaunchedEffect(width, cameraX) {
                 preview.state.geometry =
-                    IslandGeometry(cameraWidth = 12.dp, cameraCenterX = width / 2, pillHeight = 30.dp, screenWidth = width)
+                    IslandGeometry(cameraWidth = 12.dp, cameraCenterX = cameraX, pillHeight = 30.dp, screenWidth = width)
             }
             Box(Modifier.fillMaxSize().padding(top = 8.dp)) {
                 Island(preview.state, preview)
-                // The "camera" the capsule wraps around.
-                val camera = Modifier.align(Alignment.TopCenter).padding(top = 9.dp).size(12.dp)
+                // The "camera" the capsule wraps around, placed where the phone's own camera is.
+                val camera = Modifier.offset(x = cameraX - PreviewCamera / 2, y = 9.dp).size(PreviewCamera)
                 Box(camera.background(Color(0xFF0E0E12), RoundedCornerShape(6.dp)))
             }
         }
@@ -333,9 +432,12 @@ private fun PreviewCard(preview: IslandPreview, onEvent: (IslandEvent) -> Unit) 
             PreviewChip(Icons.Rounded.LockOpen, "Unlock") { onEvent(IslandEvent.Unlocked()) }
             PreviewChip(Icons.Rounded.BatteryAlert, "Low battery") { onEvent(IslandEvent.LowBattery(15)) }
             PreviewChip(Icons.Rounded.Vibration, "Vibrate") { onEvent(IslandEvent.Ringer(RingerMode.Vibrate)) }
+            PreviewChip(Icons.Rounded.NotificationsActive, "Ring") { onEvent(IslandEvent.Ringer(RingerMode.Ring)) }
         }
     }
 }
+
+private val PreviewCamera: Dp = 12.dp
 
 @Composable
 private fun PreviewChip(icon: ImageVector, label: String, onClick: () -> Unit) = AssistChip(

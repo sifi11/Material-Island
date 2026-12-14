@@ -1,14 +1,16 @@
 # Material Island
 
-A Material You "dynamic island" for Android. A capsule wraps your front camera and pops out to show:
+A Material You "dynamic island" for Android. A small capsule wraps your front camera and pops out with one tiny animated symbol on each side of the lens, no words:
 
-- **Notifications**: app, sender and message. Tap to open, swipe up to dismiss.
+- **Notifications**: the app's icon and the sender's picture (or a ringing bell). Tap to open, swipe down or long-press to read it with its buttons, swipe up to dismiss.
 - **Music**: album art and a live equalizer while something plays. Tap for play/pause, skip and a progress bar; long-press to open the player.
-- **Charging** started or stopped, with the battery percentage.
-- **Bluetooth** devices connecting or disconnecting, with the device's name.
-- **Unlocking** your phone.
+- **Charging** started or stopped: a battery filling to the current charge, and a pulsing bolt (or an unplugged plug).
+- **Bluetooth** devices connecting or disconnecting: headphones or Bluetooth, and a check mark (or an X) drawing itself.
+- **Unlocking** your phone: a padlock springing open, and a check mark drawing itself.
+- **Low battery**: a flashing, nearly empty battery and a pulsing "!".
+- **Ring, vibrate or silent**: a swinging bell and sound waves, a buzzing phone and zigzags, or a muted bell and speaker.
 
-The island uses your wallpaper's dynamic colors (Android 12+), follows the camera cutout wherever it is (centered punch-hole, notch or corner camera), and also works on the lock screen.
+The island uses your wallpaper's dynamic colors (Android 12+), follows the camera cutout wherever it is (centered punch-hole, notch or corner camera), or wherever you tell it your camera is, and also works on the lock screen.
 
 | Notification | Music | Unlock |
 | --- | --- | --- |
@@ -53,7 +55,8 @@ Open **Material Island** and turn on:
 Tap the gear icon for **Settings**:
 
 - **Visibility**: *Always visible* keeps a small black capsule around the camera; *When needed* hides the island until something happens.
-- **Size**: *Small*, *Medium* or *Large*, for how far the compact island reaches beside the camera. Pick the largest that stays clear of your clock and status icons; changing it shows a sample at your camera.
+- **Camera position**: *Automatic* uses the camera cutout Android reports. If the island isn't on your camera (or your phone reports no cutout), pick *Custom* and move it with the *Left to right*, *From the top* and *Camera size* sliders, or the *Left*, *Center* and *Right* shortcuts. While you adjust it, the island shows at your camera with an outline so you can line it up with the lens; *Reset* goes back to the detected spot.
+- **Size**: *Small*, *Medium* or *Large*, for how big the symbols beside the camera are. Pick the largest that stays clear of your clock and status icons; changing it shows a sample at your camera.
 - **Pop out for**: switch each kind of event on or off: notifications, music, charging, Bluetooth, unlocking, low battery (at 20%, 10% and 5% while unplugged) and switching between ring, vibrate and silent.
 - **Hide Android's own pop-ups** (optional): while the island is on, new notifications pop out only from the island (they still go to the notification shade). Android only lets an app change this after a one-time command from a computer with USB debugging:
 
@@ -68,7 +71,8 @@ Every animation can be tried from the preview card at the top of both screens.
 ### Gestures
 
 - **Tap** a notification to open it, or tap one of its buttons (such as *Mark as read*) to use it without leaving what you're doing. Buttons that need typed replies aren't shown.
-- **Swipe up** to put the island away; **swipe down** on the music island to open it.
+- **Swipe up** to put the island away; **swipe down** on the music island or a notification to open it.
+- **Long-press** a notification to read it, with its text and buttons.
 - **Swipe left or right** on the music island to skip to the next or previous track.
 - **Long-press** the music island to open the music app.
 
@@ -79,8 +83,8 @@ Every animation can be tried from the preview card at the top of both screens.
 | `service/IslandAccessibilityService` | Owns the overlay window, positions it on the camera cutout, queues events, and listens for charging, battery level, ringer mode, Bluetooth ACL and `USER_PRESENT` broadcasts |
 | `service/IslandNotificationListener` | Filters posted notifications (skips silent, ongoing, group-summary, media and DND-suppressed ones) and hosts the media tracker |
 | `media/MediaTracker` | Follows active `MediaSession`s, publishes what's playing and runs transport controls |
-| `island/IslandModel` | Events, settings, UI state and `IslandBus`, the in-process flow between event sources and the overlay |
-| `island/Island.kt` | The Compose UI: spring-animated capsule ↔ card morph, laid out around the camera |
+| `island/IslandModel` | Events, settings (including the custom camera spot), UI state and `IslandBus`, the in-process flow between event sources and the overlay |
+| `island/Island.kt` | The Compose UI: spring-animated capsule ↔ card morph, laid out around the camera, and the animated compact symbols |
 | `ui/MainActivity` | Setup, settings, a live in-app preview and updates |
 | `update/Updater` | Checks GitHub's latest release and installs its APK through `PackageInstaller` |
 
