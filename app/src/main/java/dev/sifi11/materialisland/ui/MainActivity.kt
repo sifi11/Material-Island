@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.sifi11.materialisland.ui
 
 import android.Manifest
@@ -35,6 +37,18 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -54,7 +68,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val scheme = if (isSystemInDarkTheme()) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-            MaterialTheme(colorScheme = scheme) { App(resumeCount) }
+            MaterialExpressiveTheme(colorScheme = scheme, motionScheme = MotionScheme.expressive()) { App(resumeCount) }
         }
     }
 
@@ -91,13 +105,22 @@ private fun App(resumeCount: Int) {
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(
+            LargeFlexibleTopAppBar(
                 title = { Text(if (inSettings) "Settings" else "Material Island") },
+                subtitle = { Text(if (inSettings) "Make the island yours" else "A dynamic island around your camera") },
                 navigationIcon = {
-                    if (inSettings) IconButton({ inSettings = false }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                    if (inSettings) {
+                        FilledTonalIconButton({ inSettings = false }, shapes = IconButtonDefaults.shapes()) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+                        }
+                    }
                 },
                 actions = {
-                    if (!inSettings) IconButton({ inSettings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
+                    if (!inSettings) {
+                        FilledTonalIconButton({ inSettings = true }, shapes = IconButtonDefaults.shapes()) {
+                            Icon(Icons.Rounded.Settings, "Settings")
+                        }
+                    }
                 },
                 scrollBehavior = scrollBehavior,
             )
@@ -146,13 +169,11 @@ private fun LazyListScope.homeItems(resumeCount: Int, snackbar: SnackbarHostStat
                     "If the switch is greyed out, open App info › ⋮ › Allow restricted settings first.",
                 done = accessibilityOn, action = "Open",
             ) { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            HorizontalDivider()
             SetupRow(
                 Icons.Rounded.Notifications, "Notifications & music",
                 "Notification access lets the island show new notifications and control what's playing.",
                 done = listenerOn, action = "Open",
             ) { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-            HorizontalDivider()
             SetupRow(
                 Icons.Rounded.Bluetooth, "Bluetooth device names", "Optional. Shows which headphones or speaker connected.",
                 done = bluetoothGranted, action = "Allow",
@@ -195,7 +216,6 @@ private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPrevi
                 prefs.alwaysVisible = it
                 preview.state.alwaysVisible = it
             }
-            HorizontalDivider()
             var size by remember { mutableStateOf(prefs.size) }
             val context = LocalContext.current
             Choice(
@@ -280,7 +300,7 @@ private fun CameraSection(prefs: IslandPrefs, preview: IslandPreview, detected: 
         preview.place()
     }
     AnimatedVisibility(custom) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
             CameraSlider(
                 Icons.Rounded.SwapHoriz, "Left to right", "${(spot.xFraction * 100).toInt()}%",
                 spot.xFraction, 0f..1f,
@@ -293,16 +313,15 @@ private fun CameraSection(prefs: IslandPrefs, preview: IslandPreview, detected: 
                 Icons.Rounded.CameraFront, "Camera size", "${spot.width.value.toInt()} dp",
                 spot.width.value, CameraSpot.SizeRange,
             ) { save(spot.copy(width = it.dp, height = it.dp)) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Left" to 0.12f, "Center" to 0.5f, "Right" to 0.88f).forEach { (label, x) ->
-                    FilterChip(
-                        selected = abs(spot.xFraction - x) < 0.005f,
-                        onClick = { save(spot.copy(xFraction = x)) },
-                        label = { Text(label) },
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                TextButton({ save(detected) }) { Text("Reset") }
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val presets = listOf("Left" to 0.12f, "Center" to 0.5f, "Right" to 0.88f)
+                ConnectedToggles(
+                    presets, selected = presets.firstOrNull { abs(spot.xFraction - it.second) < 0.005f },
+                    label = { it.first }, modifier = Modifier.weight(1f), showCheck = false,
+                ) { save(spot.copy(xFraction = it.second)) }
+                Spacer(Modifier.width(8.dp))
+                TextButton({ save(detected) }, shapes = ButtonDefaults.shapes()) { Text("Reset") }
             }
         }
     }
@@ -398,7 +417,7 @@ private class IslandPreview(private val scope: CoroutineScope, prefs: IslandPref
 @Composable
 private fun PreviewCard(preview: IslandPreview, onEvent: (IslandEvent) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Card(shape = RoundedCornerShape(28.dp), colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer)) {
+    Card(shape = RoundedCornerShape(SegmentOuterCorner), colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer)) {
         val stage = Modifier.fillMaxWidth().padding(12.dp).height(156.dp)
         BoxWithConstraints(stage.background(scheme.surfaceContainerHighest, RoundedCornerShape(22.dp))) {
             val width = maxWidth
@@ -467,9 +486,9 @@ private fun UpdatesSection(snackbar: SnackbarHostState) = Section("Updates") {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                if (state is UpdateState.UpToDate) Icons.Rounded.CheckCircle else Icons.Rounded.SystemUpdate, null,
-                tint = if (state is UpdateState.Available) scheme.primary else scheme.onSurfaceVariant,
+            IconBadge(
+                if (state is UpdateState.UpToDate) Icons.Rounded.Check else Icons.Rounded.SystemUpdate,
+                highlighted = state is UpdateState.Available || state is UpdateState.UpToDate,
             )
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
@@ -488,13 +507,14 @@ private fun UpdatesSection(snackbar: SnackbarHostState) = Section("Updates") {
             }
             Spacer(Modifier.width(12.dp))
             when (val s = state) {
-                is UpdateState.Available -> FilledTonalButton({ install(s.release) }) { Text("Update") }
+                is UpdateState.Available -> Button({ install(s.release) }, shapes = ButtonDefaults.shapes()) { Text("Update") }
+                UpdateState.Checking -> LoadingIndicator(Modifier.size(40.dp))
                 is UpdateState.Failed -> s.release?.let { release ->
-                    TextButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.pageUrl))) }) {
+                    TextButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.pageUrl))) }, shapes = ButtonDefaults.shapes()) {
                         Text("Open page")
                     }
-                } ?: TextButton(check) { Text("Retry") }
-                UpdateState.Idle, UpdateState.UpToDate -> TextButton(check) { Text("Check") }
+                } ?: TextButton(check, shapes = ButtonDefaults.shapes()) { Text("Retry") }
+                UpdateState.Idle, UpdateState.UpToDate -> FilledTonalButton(check, shapes = ButtonDefaults.shapes()) { Text("Check") }
                 else -> Unit
             }
         }
@@ -502,13 +522,13 @@ private fun UpdatesSection(snackbar: SnackbarHostState) = Section("Updates") {
             is UpdateState.Downloading -> {
                 Spacer(Modifier.height(12.dp))
                 val progress = s.progress
-                if (progress != null) LinearProgressIndicator({ progress }, Modifier.fillMaxWidth())
-                else LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (progress != null) LinearWavyProgressIndicator({ progress }, Modifier.fillMaxWidth())
+                else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             }
             is UpdateState.Available -> if (s.release.notes.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    s.release.notes, Modifier.padding(start = 40.dp), scheme.onSurfaceVariant,
+                    s.release.notes, Modifier.padding(start = 56.dp), scheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall, maxLines = 6, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -517,12 +537,61 @@ private fun UpdatesSection(snackbar: SnackbarHostState) = Section("Updates") {
     }
 }
 
+/**
+ * A titled group of settings in the Material 3 Expressive style: each row is its own surface,
+ * separated by a small gap, with large rounded corners at the ends of the group and small ones between.
+ */
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) = Column {
     val scheme = MaterialTheme.colorScheme
-    Text(title, Modifier.padding(start = 8.dp, bottom = 8.dp), scheme.primary, style = MaterialTheme.typography.titleSmall)
-    Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer)) {
-        Column(Modifier.padding(vertical = 4.dp)) { content() }
+    Text(
+        title, Modifier.padding(start = 12.dp, bottom = 8.dp), scheme.primary,
+        style = MaterialTheme.typography.titleMediumEmphasized,
+    )
+    var rows by remember { mutableStateOf(emptyList<ClosedFloatingPointRange<Float>>()) }
+    val color = scheme.surfaceContainer
+    Layout(
+        content,
+        Modifier.fillMaxWidth().drawBehind {
+            val outer = CornerRadius(SegmentOuterCorner.toPx())
+            val inner = CornerRadius(SegmentInnerCorner.toPx())
+            rows.forEachIndexed { index, row ->
+                val top = if (index == 0) outer else inner
+                val bottom = if (index == rows.lastIndex) outer else inner
+                val path = Path().apply {
+                    addRoundRect(RoundRect(Rect(0f, row.start, size.width, row.endInclusive), top, top, bottom, bottom))
+                }
+                drawPath(path, color)
+            }
+        },
+    ) { measurables, constraints ->
+        val gap = SegmentGap.roundToPx()
+        val placeables = measurables.map { it.measure(constraints.copy(minHeight = 0)) }
+        val height = placeables.sumOf { it.height } + gap * (placeables.size - 1).coerceAtLeast(0)
+        layout(constraints.maxWidth, height) {
+            var y = 0
+            val placed = placeables.map { placeable ->
+                placeable.place(0, y)
+                (y.toFloat()..(y + placeable.height).toFloat()).also { y += placeable.height + gap }
+            }
+            if (placed != rows) rows = placed
+        }
+    }
+}
+
+private val SegmentOuterCorner = 28.dp
+private val SegmentInnerCorner = 6.dp
+private val SegmentGap = 3.dp
+
+/** A row's icon, set in a soft scalloped shape; filled with the accent color when [highlighted]. */
+@Composable
+private fun IconBadge(icon: ImageVector, highlighted: Boolean = false) {
+    val scheme = MaterialTheme.colorScheme
+    val background by animateColorAsState(if (highlighted) scheme.primaryContainer else scheme.surfaceContainerHighest)
+    val tint by animateColorAsState(if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant)
+    val shape = MaterialShapes.Cookie9Sided.toShape()
+    Box(Modifier.size(40.dp).clip(shape).background(background), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(22.dp), tint)
     }
 }
 
@@ -530,32 +599,58 @@ private fun Section(title: String, content: @Composable () -> Unit) = Column {
 private fun SetupRow(icon: ImageVector, title: String, body: String, done: Boolean, action: String, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (done) Icons.Rounded.CheckCircle else icon, null, tint = if (done) scheme.primary else scheme.onSurfaceVariant)
+        IconBadge(if (done) Icons.Rounded.Check else icon, highlighted = done)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(body, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(12.dp))
-        if (done) Text("On", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
-        else FilledTonalButton(onClick = onClick) { Text(action) }
+        if (done) Text("On", style = MaterialTheme.typography.labelLargeEmphasized, color = scheme.primary)
+        else FilledTonalButton(onClick = onClick, shapes = ButtonDefaults.shapes()) { Text(action) }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> Choice(title: String, subtitle: String, options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) =
     Column(Modifier.padding(16.dp)) {
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Spacer(Modifier.height(12.dp))
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, option ->
-            SegmentedButton(
-                selected = option == selected,
-                onClick = { onSelect(option) },
-                shape = SegmentedButtonDefaults.itemShape(index, options.size),
-            ) { Text(label(option), maxLines = 1) }
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(12.dp))
+        ConnectedToggles(options, selected, label, Modifier.fillMaxWidth(), onSelect = onSelect)
+    }
+
+/** A connected button group: one choice of a few, where the picked button rounds out fully. */
+@Composable
+private fun <T> ConnectedToggles(
+    options: List<T>, selected: T?, label: (T) -> String, modifier: Modifier = Modifier, showCheck: Boolean = true,
+    onSelect: (T) -> Unit,
+) = Row(modifier, horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+    options.forEachIndexed { index, option ->
+        val checked = option == selected
+        ToggleButton(
+            checked = checked,
+            onCheckedChange = { onSelect(option) },
+            modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
+            // Unpicked buttons need their own tone to stand out from the settings row behind them.
+            colors = ToggleButtonDefaults.colors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+            contentPadding = PaddingValues(horizontal = 8.dp),
+            shapes = when (index) {
+                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            },
+        ) {
+            AnimatedVisibility(checked && showCheck) {
+                Row {
+                    Icon(Icons.Rounded.Check, null, Modifier.size(ToggleButtonDefaults.IconSize))
+                    Spacer(Modifier.width(ToggleButtonDefaults.IconSpacing))
+                }
+            }
+            Text(label(option), maxLines = 1)
         }
     }
 }
@@ -563,15 +658,25 @@ private fun <T> Choice(title: String, subtitle: String, options: List<T>, select
 @Composable
 private fun PrefSwitch(icon: ImageVector, title: String, initial: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
     var checked by remember { mutableStateOf(initial) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(
+        Modifier.fillMaxWidth()
+            .toggleable(checked, role = Role.Switch) { checked = it; onChange(it) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconBadge(icon, highlighted = checked)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = { checked = it; onChange(it) })
+        Switch(
+            checked = checked, onCheckedChange = null,
+            thumbContent = {
+                Icon(if (checked) Icons.Rounded.Check else Icons.Rounded.Close, null, Modifier.size(SwitchDefaults.IconSize))
+            },
+        )
     }
 }
 

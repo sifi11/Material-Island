@@ -5,7 +5,9 @@ plugins {
 
 android {
     namespace = "dev.sifi11.materialisland"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "dev.sifi11.materialisland"

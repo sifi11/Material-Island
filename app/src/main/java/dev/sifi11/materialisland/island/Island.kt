@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.sifi11.materialisland.island
 
 import android.graphics.Bitmap
@@ -64,6 +66,8 @@ private val LocalCameraX = staticCompositionLocalOf { 0.dp }
 /** How big the compact symbols are, after the size setting. */
 private val LocalSymbolSize = staticCompositionLocalOf { SymbolSize }
 
+private val IslandMotion = MotionScheme.expressive()
+
 private data class IslandBox(val width: Dp, val height: Dp, val centerX: Dp)
 
 /**
@@ -87,7 +91,8 @@ fun Island(
     val content = state.content
     val target = boxFor(content, g, state.size)
 
-    val springDp = spring<Dp>(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow)
+    // Material 3 Expressive motion: springy spatial changes (the capsule growing and sliding), quick effects (colors, fades).
+    val springDp = IslandMotion.defaultSpatialSpec<Dp>()
     val width by animateDpAsState(target.width, springDp, label = "width")
     val height by animateDpAsState(target.height, springDp, label = "height")
     val centerX by animateDpAsState(target.centerX, springDp, label = "centerX")
@@ -125,7 +130,7 @@ fun Island(
 
     val shown by rememberUpdatedState(content)
     val haptics = LocalHapticFeedback.current
-    MaterialTheme(colorScheme = scheme) {
+    MaterialExpressiveTheme(colorScheme = scheme, motionScheme = IslandMotion) {
         Box(
             modifier
                 .then(position)
@@ -412,16 +417,19 @@ private fun NotificationContent(event: IslandEvent.Notification, geometry: Islan
             right = { Text("now", style = type.labelMedium, color = scheme.onSurfaceVariant) },
         )
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 4.dp)) {
+            // A sender's photo stays round; without one, the app's mark sits in a scalloped badge.
+            val avatar = event.largeIcon ?: event.appIcon
+            val badge = MaterialShapes.Cookie9Sided.toShape()
             Box(
-                Modifier.size(40.dp).clip(CircleShape).background(scheme.primaryContainer),
+                Modifier.size(40.dp).clip(if (avatar != null) CircleShape else badge).background(scheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                (event.largeIcon ?: event.appIcon)?.let { BitmapImage(it, Modifier.fillMaxSize()) }
+                avatar?.let { BitmapImage(it, Modifier.fillMaxSize()) }
                     ?: Icon(Icons.Rounded.Notifications, null, tint = scheme.onPrimaryContainer)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                if (event.title.isNotBlank()) Line(event.title, type.titleSmall, scheme.onSurface)
+                if (event.title.isNotBlank()) Line(event.title, type.titleSmallEmphasized, scheme.onSurface)
                 if (event.text.isNotBlank()) Line(event.text, type.bodyMedium, scheme.onSurfaceVariant, maxLines = 2)
             }
         }
@@ -432,6 +440,7 @@ private fun NotificationContent(event: IslandEvent.Notification, geometry: Islan
                     FilledTonalButton(
                         onClick = { actions.runNotificationAction(action) },
                         modifier = Modifier.weight(1f, fill = false).height(32.dp),
+                        shapes = ButtonDefaults.shapes(),
                         contentPadding = PaddingValues(horizontal = 12.dp),
                     ) { Line(action.title, type.labelLarge, scheme.onSecondaryContainer) }
                 }
@@ -459,14 +468,21 @@ private fun MediaExpandedContent(media: MediaInfo, geometry: IslandGeometry, act
             Column(Modifier.weight(1f)) {
                 Text(
                     media.title, Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                    color = scheme.onSurface, style = type.titleSmall, maxLines = 1,
+                    color = scheme.onSurface, style = type.titleSmallEmphasized, maxLines = 1,
                 )
                 if (media.artist.isNotBlank()) Line(media.artist, type.bodySmall, scheme.onSurfaceVariant)
             }
             SkipButton(Icons.Rounded.SkipPrevious, "Previous") { actions.media(MediaCommand.Previous) }
-            FilledIconButton(
-                onClick = { actions.media(MediaCommand.PlayPause) },
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary),
+            // Round while paused, a rounded square while playing, and it squishes when pressed.
+            FilledIconToggleButton(
+                checked = media.isPlaying,
+                onCheckedChange = { actions.media(MediaCommand.PlayPause) },
+                modifier = Modifier.size(width = 52.dp, height = 40.dp),
+                shapes = IconButtonDefaults.toggleableShapes(),
+                colors = IconButtonDefaults.filledIconToggleButtonColors(
+                    containerColor = scheme.primary, contentColor = scheme.onPrimary,
+                    checkedContainerColor = scheme.primary, checkedContentColor = scheme.onPrimary,
+                ),
             ) {
                 Icon(
                     if (media.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -481,7 +497,9 @@ private fun MediaExpandedContent(media: MediaInfo, geometry: IslandGeometry, act
 
 @Composable
 private fun SkipButton(icon: ImageVector, description: String, onClick: () -> Unit) =
-    IconButton(onClick, Modifier.size(36.dp)) { Icon(icon, description, tint = MaterialTheme.colorScheme.onSurface) }
+    IconButton(onClick, modifier = Modifier.size(36.dp), shapes = IconButtonDefaults.shapes()) {
+        Icon(icon, description, tint = MaterialTheme.colorScheme.onSurface)
+    }
 
 @Composable
 private fun MediaProgress(media: MediaInfo, modifier: Modifier = Modifier) {
@@ -495,11 +513,14 @@ private fun MediaProgress(media: MediaInfo, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(formatTime(position), fontSize = 11.sp, color = scheme.onSurfaceVariant)
-        LinearProgressIndicator(
+        // Wavy while playing; the wave flattens out when paused.
+        val amplitude by animateFloatAsState(if (media.isPlaying) 1f else 0f, IslandMotion.defaultEffectsSpec(), label = "wave")
+        LinearWavyProgressIndicator(
             progress = { position.toFloat() / media.durationMs },
             modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
             color = scheme.primary,
             trackColor = scheme.surfaceContainerHighest,
+            amplitude = { amplitude },
         )
         Text(formatTime(media.durationMs), fontSize = 11.sp, color = scheme.onSurfaceVariant)
     }
@@ -606,11 +627,14 @@ private fun BitmapSymbol(bitmap: Bitmap, delayMs: Long = 0) {
     BitmapImage(bitmap, Modifier.size(LocalSymbolSize.current).popScale { pop }.clip(CircleShape))
 }
 
-/** A padlock that pops in, then springs its shackle up and open. */
+/**
+ * A padlock that pops in, then opens like a real one: the shackle rises just a little and its right
+ * leg slips out of the body, leaving a small gap, while the left leg stays in its hole.
+ */
 @Composable
 private fun UnlockSymbol(tint: Color) {
     val pop by rememberPop()
-    val open by rememberPop(delayMs = 220, spec = spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMediumLow))
+    val open by rememberPop(delayMs = 220, spec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium))
     Canvas(Modifier.size(LocalSymbolSize.current).popScale { pop }) {
         val w = size.width
         val h = size.height
@@ -619,17 +643,15 @@ private fun UnlockSymbol(tint: Color) {
         val shackleLeft = w * 0.3f
         val shackleRight = w * 0.7f
         val arcTop = h * 0.08f
-        withTransform({
-            translate(top = -open * h * 0.1f)
-            rotate(degrees = -open * 30f, pivot = Offset(shackleLeft, bodyTop))
-        }) {
-            val shackle = Path().apply {
-                moveTo(shackleLeft, bodyTop)
-                arcTo(Rect(shackleLeft, arcTop, shackleRight, arcTop + (shackleRight - shackleLeft)), 180f, 180f, false)
-                lineTo(shackleRight, bodyTop)
-            }
-            drawPath(shackle, tint, style = Stroke(w * 0.13f, cap = StrokeCap.Round))
+        val lift = open * h * 0.06f
+        val rightLegEnd = bodyTop - open * h * 0.16f
+        val arcBox = Rect(shackleLeft, arcTop - lift, shackleRight, arcTop - lift + (shackleRight - shackleLeft))
+        val shackle = Path().apply {
+            moveTo(shackleLeft, bodyTop)
+            arcTo(arcBox, 180f, 180f, false)
+            lineTo(shackleRight, rightLegEnd)
         }
+        drawPath(shackle, tint, style = Stroke(w * 0.13f, cap = StrokeCap.Round))
         drawRoundRect(tint, Offset(w * 0.16f, bodyTop), Size(w * 0.68f, bodyBottom - bodyTop), CornerRadius(w * 0.14f))
         drawCircle(Color.Black, radius = w * 0.07f, center = Offset(w / 2, (bodyTop + bodyBottom) / 2))
     }

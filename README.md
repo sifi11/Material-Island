@@ -10,7 +10,7 @@ A Material You "dynamic island" for Android. A small capsule wraps your front ca
 - **Low battery**: a flashing, nearly empty battery and a pulsing "!".
 - **Ring, vibrate or silent**: a swinging bell and sound waves, a buzzing phone and zigzags, or a muted bell and speaker.
 
-The island uses your wallpaper's dynamic colors (Android 12+), follows the camera cutout wherever it is (centered punch-hole, notch or corner camera), or wherever you tell it your camera is, and also works on the lock screen.
+The app and the island are styled with Material 3 Expressive and use your wallpaper's dynamic colors (Android 12+), follows the camera cutout wherever it is (centered punch-hole, notch or corner camera), or wherever you tell it your camera is, and also works on the lock screen.
 
 | Notification | Music | Unlock |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 Once installed, the app checks GitHub for new releases each time you open it and can update itself from the **Updates** section (Android asks you to allow installing apps the first time, and to confirm each update).
 
-Requires Android 12 (API 31) or newer. Building needs JDK 17+ and the Android SDK (platform 36).
+Requires Android 12 (API 31) or newer. Building needs JDK 17+ and the Android SDK (platform 37.2).
 
 ### Making a release
 
