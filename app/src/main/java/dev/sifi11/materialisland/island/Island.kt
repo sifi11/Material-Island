@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,18 +34,23 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 
 /**
- * Room on each side of the camera in a compact island. Kept tight so the capsule stays clear of
- * the clock and notification icons on the left and the status icons on the right.
+ * A compact island holds just one tiny symbol on each side of the camera, so it stays well clear of
+ * the clock and notification icons on the left and the status icons on the right. The size setting
+ * scales the symbols (and so the island) up or down.
  */
-private val IconSide = 38.dp
-/** Compact events with a percentage or device name beside the camera get a little more. */
-private val LabelSide = 50.dp
-/** Hard cap on the compact island, whatever the size setting, so it never reaches the status bar items. */
-private const val CompactMaxFraction = 0.36f
+private val SymbolSize = 16.dp
+/** Between a symbol and the island's rounded end. */
+private val SymbolPadding = 5.dp
+/** Between a symbol and the camera. */
+private val SymbolGap = 3.dp
+/** Between the two symbols when the camera is too near a screen edge for one on each side. */
+private val SymbolsTogether = 4.dp
 /** Shadow depth of the open card; the overlay window grows by this much around it. */
 private val ShadowRoom = 16.dp
 private val NotificationBodyHeight = 84.dp
@@ -51,6 +61,8 @@ private val ChargingGreen = Color(0xFF7DDC8E)
 
 /** Where the camera's center sits, measured from the island's own left edge. */
 private val LocalCameraX = staticCompositionLocalOf { 0.dp }
+/** How big the compact symbols are, after the size setting. */
+private val LocalSymbolSize = staticCompositionLocalOf { SymbolSize }
 
 private data class IslandBox(val width: Dp, val height: Dp, val centerX: Dp)
 
@@ -86,8 +98,16 @@ fun Island(
     )
     // The open card floats: a soft shadow and a hairline edge so it reads clearly over any wallpaper or app.
     val shadowRoom by animateDpAsState(if (expanded) ShadowRoom else 0.dp, springDp, label = "shadowRoom")
-    val edge by animateColorAsState(if (expanded) Color.White.copy(alpha = 0.12f) else Color.Transparent, label = "edge")
-    val visible = !state.hidden && (content != IslandContent.Idle || state.alwaysVisible)
+    // While the camera position is being set, the island is outlined so it can be lined up with the lens.
+    val edge by animateColorAsState(
+        when {
+            expanded -> Color.White.copy(alpha = 0.12f)
+            state.placing -> scheme.primary
+            else -> Color.Transparent
+        },
+        label = "edge",
+    )
+    val visible = !state.hidden && (content != IslandContent.Idle || state.alwaysVisible || state.placing)
     val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(200), label = "alpha")
 
     val position = if (onBoundsChanged != null) {
@@ -113,15 +133,18 @@ fun Island(
                 .graphicsLayer { this.alpha = alpha }
                 .shadow(shadowRoom * 0.75f, RoundedCornerShape(corner), clip = true)
                 .background(background)
-                .border(1.dp, edge, RoundedCornerShape(corner))
+                .border(1.5.dp, edge, RoundedCornerShape(corner))
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { onTap(shown, actions) },
                         onLongPress = {
-                            if (shown == IslandContent.MediaCompact || shown == IslandContent.MediaExpanded) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                actions.media(MediaCommand.OpenApp)
+                            val now = shown
+                            when {
+                                now == IslandContent.MediaCompact || now == IslandContent.MediaExpanded -> actions.media(MediaCommand.OpenApp)
+                                now.isCompactNotification -> actions.expandNotification()
+                                else -> return@detectTapGestures
                             }
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         },
                     )
                 }
@@ -140,6 +163,7 @@ fun Island(
                                     actions.media(if (dx < 0) MediaCommand.Next else MediaCommand.Previous)
                                 dy < -threshold -> actions.dismissCurrent()
                                 dy > threshold && shown == IslandContent.MediaCompact -> actions.setMediaExpanded(true)
+                                dy > threshold && shown.isCompactNotification -> actions.expandNotification()
                                 else -> return@end
                             }
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -159,12 +183,15 @@ fun Island(
             ) { shownContent ->
                 // Lay content out at its final size so text doesn't reflow while the capsule morphs.
                 val box = boxFor(shownContent, g, state.size)
-                CompositionLocalProvider(LocalCameraX provides g.cameraCenterX - box.centerX + box.width / 2) {
+                CompositionLocalProvider(
+                    LocalCameraX provides g.cameraCenterX - box.centerX + box.width / 2,
+                    LocalSymbolSize provides SymbolSize * state.size.scale,
+                ) {
                     val fixedSize = Modifier.wrapContentSize(Alignment.TopCenter, unbounded = true).requiredSize(box.width, box.height)
                     Box(Modifier.fillMaxSize().then(fixedSize)) {
                         when (shownContent) {
                             IslandContent.Idle -> Unit
-                            is IslandContent.Event -> EventContent(shownContent.event, g, actions)
+                            is IslandContent.Event -> EventContent(shownContent, g, actions)
                             IslandContent.MediaCompact -> state.media?.let { MediaCompactContent(it, g) }
                             IslandContent.MediaExpanded -> state.media?.let { MediaExpandedContent(it, g, actions) }
                         }
@@ -175,25 +202,50 @@ fun Island(
     }
 }
 
+private val IslandContent.isCompactNotification: Boolean
+    get() = this is IslandContent.Event && event is IslandEvent.Notification && !expanded
+
 /** Size of the island for [content], centered on the camera but kept fully on screen. */
 private fun boxFor(content: IslandContent, g: IslandGeometry, size: IslandSize): IslandBox {
-    fun compact(side: Dp) = min(g.cameraWidth + side * 2 * size.scale, g.screenWidth * CompactMaxFraction)
     val (w, h) = when (content) {
-        IslandContent.Idle -> max(g.pillHeight, g.cameraWidth + 12.dp) to g.pillHeight
-        IslandContent.MediaCompact -> compact(IconSide) to g.pillHeight
+        // The idle pill always hugs the camera exactly.
+        IslandContent.Idle -> return IslandBox(max(g.pillHeight, g.cameraWidth + 12.dp), g.pillHeight, g.cameraCenterX)
+        IslandContent.MediaCompact -> return compactBox(g, size)
         IslandContent.MediaExpanded -> g.expandedWidth to g.pillHeight + MediaBodyHeight
-        is IslandContent.Event -> when (content.event) {
-            is IslandEvent.Notification -> g.expandedWidth to g.pillHeight + NotificationBodyHeight +
-                (if (content.event.actions.isEmpty()) 0.dp else NotificationActionsHeight)
-            is IslandEvent.Unlocked -> compact(IconSide) to g.pillHeight
-            else -> compact(LabelSide) to g.pillHeight
+        is IslandContent.Event -> {
+            if (!content.expanded) return compactBox(g, size)
+            val hasActions = (content.event as? IslandEvent.Notification)?.actions?.isNotEmpty() == true
+            g.expandedWidth to g.pillHeight + NotificationBodyHeight + (if (hasActions) NotificationActionsHeight else 0.dp)
         }
     }
-    // The idle pill always hugs the camera exactly.
-    if (content == IslandContent.Idle) return IslandBox(w, h, g.cameraCenterX)
     val minCenter = IslandGeometry.EdgeMargin + w / 2
     val maxCenter = max(minCenter, g.screenWidth - IslandGeometry.EdgeMargin - w / 2)
     return IslandBox(w, h, g.cameraCenterX.coerceIn(minCenter, maxCenter))
+}
+
+/**
+ * A compact island: one symbol on each side of the camera. If the camera is too close to a screen
+ * edge for a symbol to fit on that side, the island grows the other way and both symbols go there.
+ */
+private fun compactBox(g: IslandGeometry, size: IslandSize): IslandBox {
+    val symbol = SymbolSize * size.scale
+    val side = symbol + SymbolPadding + SymbolGap
+    val minLeft = IslandGeometry.EdgeMargin
+    val maxRight = g.screenWidth - IslandGeometry.EdgeMargin
+    val cameraLeft = g.cameraCenterX - g.cameraWidth / 2
+    val cameraRight = g.cameraCenterX + g.cameraWidth / 2
+    // Room for both symbols on one side of the camera.
+    val bothSides = side + symbol + SymbolsTogether
+    var left = cameraLeft - side
+    var right = cameraRight + side
+    if (left < minLeft) {
+        left = minLeft
+        right = max(right, cameraRight + bothSides)
+    } else if (right > maxRight) {
+        right = maxRight
+        left = max(minLeft, min(left, cameraLeft - bothSides))
+    }
+    return IslandBox(right - left, g.pillHeight, (left + right) / 2)
 }
 
 private fun onTap(content: IslandContent, actions: IslandActions) = when (content) {
@@ -205,7 +257,7 @@ private fun onTap(content: IslandContent, actions: IslandActions) = when (conten
 
 /**
  * Content split around the camera: something on the left of the lens, something on the right.
- * If the camera is too close to the island's left edge (off-center cameras), both go on the right.
+ * If the camera is too close to one end of the island (off-center cameras), both go on the other side.
  */
 @Composable
 private fun SplitAroundCamera(
@@ -214,88 +266,132 @@ private fun SplitAroundCamera(
     left: @Composable () -> Unit,
     right: @Composable () -> Unit,
 ) {
-    val padding = if (expanded) 16.dp else 7.dp
-    val gap = if (expanded) 6.dp else 3.dp
+    val padding = if (expanded) 16.dp else SymbolPadding
+    val gap = if (expanded) 6.dp else SymbolGap
+    val minSpace = if (expanded) 16.dp else LocalSymbolSize.current * 0.75f
     val cameraX = LocalCameraX.current
     val modifier = if (expanded) Modifier.fillMaxWidth().height(geometry.pillHeight) else Modifier.fillMaxSize()
     BoxWithConstraints(modifier) {
-        val leftSpace = cameraX - geometry.cameraWidth / 2 - gap - padding
+        val leftSpace = (cameraX - geometry.cameraWidth / 2 - gap - padding).coerceAtLeast(0.dp)
         val rightSpace = (maxWidth - cameraX - geometry.cameraWidth / 2 - gap - padding).coerceAtLeast(0.dp)
+        val leftSide = Modifier.align(Alignment.CenterStart).padding(start = padding).width(leftSpace)
         val rightSide = Modifier.align(Alignment.CenterEnd).padding(end = padding).width(rightSpace)
-        if (leftSpace >= 16.dp) {
-            Box(
-                Modifier.align(Alignment.CenterStart).padding(start = padding).width(leftSpace),
-                contentAlignment = Alignment.CenterStart,
-            ) { left() }
-            Box(rightSide, contentAlignment = Alignment.CenterEnd) { right() }
-        } else {
-            Row(rightSide, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        val together = if (expanded) 8.dp else SymbolsTogether
+        // A card's header spreads its two ends apart; compact symbols stay side by side.
+        val arrangement = if (expanded) Arrangement.SpaceBetween else Arrangement.Start
+        when {
+            leftSpace >= minSpace && rightSpace >= minSpace -> {
+                Box(leftSide, contentAlignment = Alignment.CenterStart) { left() }
+                Box(rightSide, contentAlignment = Alignment.CenterEnd) { right() }
+            }
+            leftSpace < minSpace -> Row(rightSide, horizontalArrangement = arrangement, verticalAlignment = Alignment.CenterVertically) {
                 left()
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(together))
                 Box(Modifier.weight(1f, fill = false)) { right() }
+            }
+            else -> Row(leftSide, horizontalArrangement = arrangement, verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f, fill = false)) { left() }
+                Spacer(Modifier.width(together))
+                right()
             }
         }
     }
 }
 
-/** Compact events: an icon on the left of the camera and a detail on its right. Notifications open as a card. */
+/**
+ * Compact events: one tiny animated symbol on each side of the camera, no words. A notification
+ * opens into a card with its text when swiped down or long-pressed.
+ */
 @Composable
-private fun EventContent(event: IslandEvent, geometry: IslandGeometry, actions: IslandActions) {
-    if (event is IslandEvent.Notification) return NotificationContent(event, geometry, actions)
+private fun EventContent(content: IslandContent.Event, geometry: IslandGeometry, actions: IslandActions) {
+    val event = content.event
+    if (event is IslandEvent.Notification) {
+        return if (content.expanded) NotificationContent(event, geometry, actions) else NotificationCompactContent(event, geometry)
+    }
     val scheme = MaterialTheme.colorScheme
-    val (icon, tint) = when (event) {
-        is IslandEvent.Charging -> if (event.connected) Icons.Rounded.BatteryChargingFull to ChargingGreen
-            else Icons.Rounded.PowerOff to scheme.onSurfaceVariant
-        is IslandEvent.Bluetooth -> when {
-            !event.connected -> Icons.Rounded.BluetoothDisabled to scheme.onSurfaceVariant
-            event.isAudioDevice -> Icons.Rounded.Headphones to scheme.primary
-            else -> Icons.Rounded.Bluetooth to scheme.primary
+    val left: @Composable () -> Unit
+    val right: @Composable () -> Unit
+    when (event) {
+        is IslandEvent.Unlocked -> {
+            left = { UnlockSymbol(scheme.primary) }
+            right = { CheckSymbol(scheme.primary, delayMs = 260) }
         }
-        is IslandEvent.LowBattery -> Icons.Rounded.BatteryAlert to scheme.error
+        is IslandEvent.Charging -> if (event.connected) {
+            left = { BatterySymbol(event.levelPercent, ChargingGreen) }
+            right = { SymbolIcon(Icons.Rounded.Bolt, ChargingGreen, delayMs = 140, motion = Motion.Pulse) }
+        } else {
+            left = { BatterySymbol(event.levelPercent, scheme.onSurfaceVariant) }
+            right = { SymbolIcon(Icons.Rounded.PowerOff, scheme.onSurfaceVariant, delayMs = 140) }
+        }
+        is IslandEvent.Bluetooth -> {
+            val tint = if (event.connected) scheme.primary else scheme.onSurfaceVariant
+            val icon = when {
+                !event.connected -> Icons.Rounded.BluetoothDisabled
+                event.isAudioDevice -> Icons.Rounded.Headphones
+                else -> Icons.Rounded.Bluetooth
+            }
+            left = { SymbolIcon(icon, tint) }
+            right = { CheckSymbol(tint, delayMs = 200, cross = !event.connected) }
+        }
+        is IslandEvent.LowBattery -> {
+            left = { BatterySymbol(event.levelPercent, scheme.error, blink = true) }
+            right = { SymbolIcon(Icons.Rounded.PriorityHigh, scheme.error, delayMs = 140, motion = Motion.Pulse) }
+        }
         is IslandEvent.Ringer -> when (event.mode) {
-            RingerMode.Ring -> Icons.Rounded.NotificationsActive to scheme.primary
-            RingerMode.Vibrate -> Icons.Rounded.Vibration to scheme.primary
-            RingerMode.Silent -> Icons.Rounded.NotificationsOff to scheme.error
+            RingerMode.Ring -> {
+                left = { SymbolIcon(Icons.Rounded.NotificationsActive, scheme.primary, motion = Motion.Swing) }
+                right = { SoundWaves(scheme.primary) }
+            }
+            RingerMode.Vibrate -> {
+                left = { SymbolIcon(Icons.Rounded.Vibration, scheme.primary, motion = Motion.Buzz) }
+                right = { BuzzLines(scheme.primary) }
+            }
+            RingerMode.Silent -> {
+                left = { SymbolIcon(Icons.Rounded.NotificationsOff, scheme.error) }
+                right = { SymbolIcon(Icons.AutoMirrored.Rounded.VolumeOff, scheme.error, delayMs = 140) }
+            }
         }
-        else -> Icons.Rounded.LockOpen to scheme.primary
+        is IslandEvent.Notification -> return
     }
-    SplitAroundCamera(geometry, expanded = false, left = { PoppingIcon(icon, tint) }) {
-        when (event) {
-            is IslandEvent.Charging -> CompactLabel("${event.levelPercent}%", tint)
-            is IslandEvent.Bluetooth -> CompactLabel(event.deviceName, Color.White, marquee = true)
-            is IslandEvent.LowBattery -> CompactLabel("${event.levelPercent}%", tint)
-            is IslandEvent.Ringer -> CompactLabel(event.mode.label, Color.White, marquee = true)
-            else -> PoppingIcon(Icons.Rounded.CheckCircle, tint, delayMs = 120)
-        }
-    }
+    SplitAroundCamera(geometry, expanded = false, left = left, right = right)
 }
 
+/** A new notification: the app's icon on one side, the sender's picture (or a ringing bell) on the other. */
 @Composable
-private fun CompactLabel(text: String, color: Color, marquee: Boolean = false) = Text(
-    text, if (marquee) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier, color, 12.sp,
-    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = if (marquee) TextOverflow.Clip else TextOverflow.Ellipsis,
-)
+private fun NotificationCompactContent(event: IslandEvent.Notification, geometry: IslandGeometry) {
+    val scheme = MaterialTheme.colorScheme
+    SplitAroundCamera(
+        geometry, expanded = false,
+        left = {
+            event.appIcon?.let { BitmapSymbol(it) } ?: SymbolIcon(Icons.Rounded.Notifications, scheme.primary)
+        },
+        right = {
+            event.largeIcon?.let { BitmapSymbol(it, delayMs = 140) }
+                ?: SymbolIcon(Icons.Rounded.NotificationsActive, scheme.primary, delayMs = 140, motion = Motion.Swing)
+        },
+    )
+}
 
 /** One line of text that never wraps. */
 @Composable
 private fun Line(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier, maxLines: Int = 1) =
     Text(text, modifier, color = color, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 
-/** An icon that pops in with a little overshoot. */
-@Composable
-private fun PoppingIcon(icon: ImageVector, tint: Color, delayMs: Long = 0) {
-    var started by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(delayMs); started = true }
-    val bounce = spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
-    val scale by animateFloatAsState(if (started) 1f else 0.4f, bounce, label = "pop")
-    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp).scale(scale))
-}
-
 @Composable
 private fun MediaCompactContent(media: MediaInfo, geometry: IslandGeometry) = SplitAroundCamera(
     geometry, expanded = false,
-    left = { AlbumArt(media.art, size = 20.dp, corner = 6.dp) },
-    right = { Equalizer(playing = media.isPlaying, color = MaterialTheme.colorScheme.primary) },
+    left = {
+        // A new song pops its cover in again.
+        key(media.packageName, media.title) {
+            val symbol = LocalSymbolSize.current
+            val pop by rememberPop()
+            AlbumArt(media.art, size = symbol, corner = symbol * 0.3f, modifier = Modifier.popScale { pop })
+        }
+    },
+    right = {
+        val symbol = LocalSymbolSize.current
+        Equalizer(playing = media.isPlaying, color = MaterialTheme.colorScheme.primary, width = symbol, height = symbol * 0.75f)
+    },
 )
 
 @Composable
@@ -430,13 +526,13 @@ private fun BitmapImage(bitmap: Bitmap, modifier: Modifier = Modifier) {
 
 /** Four bouncing bars, the universal "music is playing" sign. Flat (and not animating) when paused. */
 @Composable
-private fun Equalizer(playing: Boolean, color: Color) {
+private fun Equalizer(playing: Boolean, color: Color, width: Dp = 20.dp, height: Dp = 14.dp) {
     val bars = if (!playing) null else rememberInfiniteTransition(label = "equalizer").let { transition ->
         listOf(420, 560, 360, 480).map { duration ->
             transition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(duration, easing = FastOutSlowInEasing), RepeatMode.Reverse), "bar")
         }
     }
-    Canvas(Modifier.size(width = 20.dp, height = 14.dp)) {
+    Canvas(Modifier.size(width = width, height = height)) {
         val barWidth = size.width / 7
         repeat(4) { index ->
             val barHeight = size.height * (bars?.get(index)?.value ?: 0.2f)
@@ -446,6 +542,204 @@ private fun Equalizer(playing: Boolean, color: Color) {
                 size = Size(barWidth, barHeight),
                 cornerRadius = CornerRadius(barWidth / 2),
             )
+        }
+    }
+}
+
+// --- Compact symbols: each one is LocalSymbolSize square and pops in, then (some of them) keeps moving. ---
+
+private val PopSpring = spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow)
+
+/** 0 → 1 with a little overshoot, starting [delayMs] after it enters: how every symbol arrives. */
+@Composable
+private fun rememberPop(delayMs: Long = 0, spec: AnimationSpec<Float> = PopSpring): State<Float> {
+    val pop = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { delay(delayMs); pop.animateTo(1f, spec) }
+    return pop.asState()
+}
+
+/** Grows from 40% to full size as [pop] goes from 0 to 1. */
+private fun Modifier.popScale(pop: () -> Float) = graphicsLayer {
+    val scale = 0.4f + 0.6f * pop()
+    scaleX = scale; scaleY = scale
+    alpha = pop().coerceIn(0f, 1f)
+}
+
+private enum class Motion { None, Swing, Buzz, Pulse }
+
+/** A repeating 0 → 1 phase for symbols that keep moving, or null for ones that don't. */
+@Composable
+private fun rememberPhase(periodMs: Int?): State<Float>? = periodMs?.let {
+    rememberInfiniteTransition(label = "phase").animateFloat(0f, 1f, infiniteRepeatable(tween(it, easing = LinearEasing)), "phase")
+}
+
+/** An icon that pops in, then swings like a ringing bell, buzzes side to side or gently pulses. */
+@Composable
+private fun SymbolIcon(icon: ImageVector, tint: Color, delayMs: Long = 0, motion: Motion = Motion.None) {
+    val pop by rememberPop(delayMs)
+    val phase = rememberPhase(
+        when (motion) {
+            Motion.None -> null
+            Motion.Swing -> 700
+            Motion.Buzz -> 120
+            Motion.Pulse -> 1_100
+        },
+    )
+    Icon(
+        icon, contentDescription = null, tint = tint,
+        modifier = Modifier.size(LocalSymbolSize.current).popScale { pop }.graphicsLayer {
+            val wave = sin((phase?.value ?: 0f) * 2 * PI.toFloat())
+            when (motion) {
+                Motion.Swing -> { transformOrigin = TransformOrigin(0.5f, 0.1f); rotationZ = wave * 16f }
+                Motion.Buzz -> translationX = wave * 1.dp.toPx()
+                Motion.Pulse -> { scaleX *= 1f + 0.1f * wave; scaleY *= 1f + 0.1f * wave }
+                Motion.None -> Unit
+            }
+        },
+    )
+}
+
+/** A picture (app icon, sender, album cover) cropped to a circle that pops in. */
+@Composable
+private fun BitmapSymbol(bitmap: Bitmap, delayMs: Long = 0) {
+    val pop by rememberPop(delayMs)
+    BitmapImage(bitmap, Modifier.size(LocalSymbolSize.current).popScale { pop }.clip(CircleShape))
+}
+
+/** A padlock that pops in, then springs its shackle up and open. */
+@Composable
+private fun UnlockSymbol(tint: Color) {
+    val pop by rememberPop()
+    val open by rememberPop(delayMs = 220, spec = spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMediumLow))
+    Canvas(Modifier.size(LocalSymbolSize.current).popScale { pop }) {
+        val w = size.width
+        val h = size.height
+        val bodyTop = h * 0.46f
+        val bodyBottom = h * 0.94f
+        val shackleLeft = w * 0.3f
+        val shackleRight = w * 0.7f
+        val arcTop = h * 0.08f
+        withTransform({
+            translate(top = -open * h * 0.1f)
+            rotate(degrees = -open * 30f, pivot = Offset(shackleLeft, bodyTop))
+        }) {
+            val shackle = Path().apply {
+                moveTo(shackleLeft, bodyTop)
+                arcTo(Rect(shackleLeft, arcTop, shackleRight, arcTop + (shackleRight - shackleLeft)), 180f, 180f, false)
+                lineTo(shackleRight, bodyTop)
+            }
+            drawPath(shackle, tint, style = Stroke(w * 0.13f, cap = StrokeCap.Round))
+        }
+        drawRoundRect(tint, Offset(w * 0.16f, bodyTop), Size(w * 0.68f, bodyBottom - bodyTop), CornerRadius(w * 0.14f))
+        drawCircle(Color.Black, radius = w * 0.07f, center = Offset(w / 2, (bodyTop + bodyBottom) / 2))
+    }
+}
+
+/** A soft disc that pops in, then a check mark (or, with [cross], an X) drawn stroke by stroke. */
+@Composable
+private fun CheckSymbol(tint: Color, delayMs: Long = 0, cross: Boolean = false) {
+    val disc by rememberPop(delayMs)
+    val drawn = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { delay(delayMs + 120); drawn.animateTo(1f, tween(340, easing = FastOutSlowInEasing)) }
+    Canvas(Modifier.size(LocalSymbolSize.current)) {
+        val w = size.width
+        drawCircle(tint.copy(alpha = 0.22f), radius = w / 2 * disc)
+        val progress = drawn.value
+        if (progress <= 0f) return@Canvas
+        val stroke = w * 0.12f
+        val marks = if (cross) {
+            listOf(
+                listOf(Offset(w * 0.33f, w * 0.33f), Offset(w * 0.67f, w * 0.67f)),
+                listOf(Offset(w * 0.67f, w * 0.33f), Offset(w * 0.33f, w * 0.67f)),
+            )
+        } else {
+            listOf(listOf(Offset(w * 0.27f, w * 0.52f), Offset(w * 0.43f, w * 0.68f), Offset(w * 0.74f, w * 0.35f)))
+        }
+        val total = marks.sumOf { it.zipWithNext { a, b -> (b - a).getDistance().toDouble() }.sum() }.toFloat()
+        var left = progress * total
+        for (mark in marks) {
+            if (left <= 0f) break
+            val path = Path().apply { moveTo(mark[0].x, mark[0].y) }
+            for ((a, b) in mark.zipWithNext()) {
+                val length = (b - a).getDistance()
+                val end = if (left >= length) b else lerp(a, b, left / length)
+                path.lineTo(end.x, end.y)
+                left -= length
+                if (left <= 0f) break
+            }
+            drawPath(path, tint, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+}
+
+/** A battery that fills up to [level] percent; with [blink], the charge left flashes. */
+@Composable
+private fun BatterySymbol(level: Int, tint: Color, blink: Boolean = false) {
+    val pop by rememberPop()
+    val fill = remember { Animatable(0f) }
+    LaunchedEffect(level) { delay(120); fill.animateTo(level.coerceIn(0, 100) / 100f, tween(700, easing = FastOutSlowInEasing)) }
+    val flash = if (!blink) null else rememberInfiniteTransition(label = "blink")
+        .animateFloat(1f, 0.25f, infiniteRepeatable(tween(450), RepeatMode.Reverse), "blink")
+    Canvas(Modifier.size(LocalSymbolSize.current).popScale { pop }) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.09f
+        val bodyLeft = w * 0.04f
+        val bodyWidth = w * 0.82f
+        val bodyHeight = h * 0.52f
+        val bodyTop = (h - bodyHeight) / 2
+        drawRoundRect(
+            tint, Offset(bodyLeft, bodyTop), Size(bodyWidth, bodyHeight), CornerRadius(w * 0.12f), style = Stroke(stroke),
+        )
+        drawRoundRect(tint, Offset(bodyLeft + bodyWidth + stroke * 0.4f, h * 0.4f), Size(w * 0.08f, h * 0.2f), CornerRadius(w * 0.04f))
+        val inset = stroke * 1.6f
+        val inner = (bodyWidth - inset * 2) * fill.value
+        // Even an empty battery shows a sliver, so there is something to flash.
+        drawRoundRect(
+            tint.copy(alpha = tint.alpha * (flash?.value ?: 1f)),
+            Offset(bodyLeft + inset, bodyTop + inset),
+            Size(inner.coerceAtLeast(w * 0.06f), bodyHeight - inset * 2),
+            CornerRadius(w * 0.05f),
+        )
+    }
+}
+
+/** Sound waves rippling out, one arc after another: the ringer is on. */
+@Composable
+private fun SoundWaves(tint: Color) {
+    val pop by rememberPop(delayMs = 140)
+    val phase = rememberPhase(1_100)
+    Canvas(Modifier.size(LocalSymbolSize.current).popScale { pop }) {
+        val w = size.width
+        val center = Offset(w * 0.18f, size.height / 2)
+        drawCircle(tint, radius = w * 0.09f, center = center)
+        repeat(3) { i ->
+            val lit = (1f - abs((phase?.value ?: 0f) * 4f - (i + 1))).coerceIn(0f, 1f)
+            val radius = w * (0.3f + 0.24f * i)
+            drawArc(
+                tint.copy(alpha = 0.3f + 0.7f * lit), startAngle = -45f, sweepAngle = 90f, useCenter = false,
+                topLeft = center - Offset(radius, radius), size = Size(radius * 2, radius * 2),
+                style = Stroke(w * 0.1f, cap = StrokeCap.Round),
+            )
+        }
+    }
+}
+
+/** Two zigzags shaking in opposite directions: the phone is set to vibrate. */
+@Composable
+private fun BuzzLines(tint: Color) {
+    val pop by rememberPop(delayMs = 140)
+    val phase = rememberPhase(140)
+    Canvas(Modifier.size(LocalSymbolSize.current).popScale { pop }) {
+        val w = size.width
+        val h = size.height
+        val shake = sin((phase?.value ?: 0f) * 2 * PI.toFloat()) * w * 0.06f
+        listOf(w * 0.3f to shake, w * 0.7f to -shake).forEach { (x, dx) ->
+            val path = Path().apply {
+                moveTo(x + dx, h * 0.12f)
+                for (step in 1..4) lineTo(x + dx + (if (step % 2 == 1) w * 0.09f else -w * 0.09f), h * (0.12f + 0.19f * step))
+            }
+            drawPath(path, tint, style = Stroke(w * 0.1f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }

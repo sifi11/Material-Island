@@ -4,6 +4,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.view.WindowInsets
+import android.view.WindowManager
 import androidx.compose.runtime.*
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -79,6 +81,36 @@ object IslandBus {
 /** How much room the compact island takes beside the camera. */
 enum class IslandSize(val scale: Float) { Small(0.85f), Medium(1f), Large(1.2f) }
 
+/**
+ * Where the front camera is: the spot the island grows out of.
+ *
+ * @param xFraction horizontal center of the camera, as a fraction of the screen's width (0 = left edge).
+ * @param centerY vertical center of the camera, from the top of the screen.
+ */
+data class CameraSpot(val xFraction: Float, val centerY: Dp, val width: Dp, val height: Dp = width) {
+    companion object {
+        val SizeRange = 6f..60f
+        val DownRange = 0f..60f
+
+        /** The camera cutout Android reports for the current window, or the middle of the status bar if there is none. */
+        fun detect(windowManager: WindowManager, density: Float): CameraSpot {
+            val metrics = windowManager.currentWindowMetrics
+            val bounds = metrics.bounds
+            val cutout = metrics.windowInsets.displayCutout?.boundingRectTop?.takeUnless { it.isEmpty }
+            val statusBar = metrics.windowInsets.getInsets(WindowInsets.Type.statusBars()).top
+            if (cutout == null) {
+                return CameraSpot(0.5f, (statusBar / 2f / density).dp, 16.dp)
+            }
+            return CameraSpot(
+                xFraction = (cutout.exactCenterX() - bounds.left) / bounds.width().coerceAtLeast(1),
+                centerY = (cutout.exactCenterY() / density).dp,
+                width = (cutout.width() / density).dp,
+                height = (cutout.height() / density).dp,
+            )
+        }
+    }
+}
+
 /** User settings, shared by the app and the overlay service. */
 class IslandPrefs(context: Context) {
     val prefs: SharedPreferences = context.applicationContext.getSharedPreferences("island", Context.MODE_PRIVATE)
@@ -103,6 +135,28 @@ class IslandPrefs(context: Context) {
     var size: IslandSize
         get() = IslandSize.entries.getOrElse(prefs.getInt(KEY_SIZE, 1)) { IslandSize.Medium }
         set(value) = prefs.edit { putInt(KEY_SIZE, value.ordinal) }
+
+    /** Place the island at [customCamera] instead of the camera cutout Android reports. */
+    var cameraCustom by Flag(KEY_CAMERA_CUSTOM, default = false)
+
+    /** The camera position the user set by hand; null until they've set one. */
+    var customCamera: CameraSpot?
+        get() {
+            val x = prefs.getFloat(KEY_CAMERA_X, -1f).takeIf { it >= 0f } ?: return null
+            return CameraSpot(x, prefs.getFloat(KEY_CAMERA_Y, 16f).dp, prefs.getFloat(KEY_CAMERA_SIZE, 16f).dp)
+        }
+        set(value) = prefs.edit {
+            if (value == null) {
+                remove(KEY_CAMERA_X); remove(KEY_CAMERA_Y); remove(KEY_CAMERA_SIZE)
+            } else {
+                putFloat(KEY_CAMERA_X, value.xFraction.coerceIn(0f, 1f))
+                putFloat(KEY_CAMERA_Y, value.centerY.value)
+                putFloat(KEY_CAMERA_SIZE, value.width.value)
+            }
+        }
+
+    /** Where the island should grow from: the custom spot when it's switched on, otherwise [detected]. */
+    fun camera(detected: CameraSpot): CameraSpot = customCamera?.takeIf { cameraCustom } ?: detected
 
     fun allows(event: IslandEvent): Boolean = when (event) {
         is IslandEvent.Notification -> notifications
@@ -132,13 +186,19 @@ class IslandPrefs(context: Context) {
         const val KEY_SIZE = "size"
         const val KEY_REPLACE_POPUPS = "replace_popups"
         const val KEY_POPUPS_SUPPRESSED = "popups_suppressed"
+        const val KEY_CAMERA_CUSTOM = "camera_custom"
+        const val KEY_CAMERA_X = "camera_x"
+        const val KEY_CAMERA_Y = "camera_y"
+        const val KEY_CAMERA_SIZE = "camera_size"
+        val CameraKeys = setOf(KEY_CAMERA_CUSTOM, KEY_CAMERA_X, KEY_CAMERA_Y, KEY_CAMERA_SIZE)
     }
 }
 
 /** What the island is showing; also the key for its content cross-fades. */
 sealed interface IslandContent {
     data object Idle : IslandContent
-    data class Event(val event: IslandEvent) : IslandContent
+    /** [expanded] is set when a notification has been opened from its compact symbols into a card. */
+    data class Event(val event: IslandEvent, val expanded: Boolean = false) : IslandContent
     data object MediaCompact : IslandContent
     data object MediaExpanded : IslandContent
 }
@@ -173,13 +233,17 @@ class IslandUiState {
     var mediaExpanded by mutableStateOf(false)
     var alwaysVisible by mutableStateOf(false)
     var size by mutableStateOf(IslandSize.Medium)
+    /** The current notification has been opened into a card to read it. */
+    var notificationExpanded by mutableStateOf(false)
+    /** Briefly set while the camera position is being changed, so the island shows (and is outlined) where it sits. */
+    var placing by mutableStateOf(false)
     /** True in landscape, where there is no camera at the top to grow out of. */
     var hidden by mutableStateOf(false)
     /** Bumped when the wallpaper/theme changes so dynamic colors are re-read. */
     var themeGeneration by mutableIntStateOf(0)
 
     val content: IslandContent
-        get() = current?.let(IslandContent::Event) ?: when {
+        get() = current?.let { IslandContent.Event(it, expanded = notificationExpanded && it is IslandEvent.Notification) } ?: when {
             !mediaVisible || media == null -> IslandContent.Idle
             mediaExpanded -> IslandContent.MediaExpanded
             else -> IslandContent.MediaCompact
@@ -187,7 +251,7 @@ class IslandUiState {
 
     /** Open as a card rather than a capsule. */
     val expanded: Boolean
-        get() = content.let { it == IslandContent.MediaExpanded || (it as? IslandContent.Event)?.event is IslandEvent.Notification }
+        get() = content.let { it == IslandContent.MediaExpanded || (it as? IslandContent.Event)?.expanded == true }
 
     val interactive: Boolean get() = !hidden && content != IslandContent.Idle
 }
@@ -198,4 +262,6 @@ interface IslandActions {
     fun runNotificationAction(action: NotificationAction)
     fun media(command: MediaCommand)
     fun setMediaExpanded(expanded: Boolean)
+    /** Opens the compact notification into a card with its text and buttons. */
+    fun expandNotification()
 }
