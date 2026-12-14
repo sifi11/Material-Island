@@ -31,15 +31,15 @@ Requires Android 12 (API 31) or newer. Building needs JDK 17+ and the Android SD
 
 Push a tag like `v0.2.0`, or run the [Release workflow](../../actions/workflows/release.yml) with a version. It builds a minified release APK, signs it, and publishes it as a GitHub release with generated notes. The tag sets `versionName`; the run number sets `versionCode`.
 
-Signing uses these repository secrets, so every release can update the last one:
+Every release is signed with the key in `signing/release.p12` (password and alias `material-island`), so each one installs over the last and the in-app updater works. That key is public on purpose, so builds need no setup. The catch is that anyone can sign an APK with it that Android would accept as an update to Material Island, so only install APKs from this repo's releases.
+
+To sign with a private key instead, set these repository secrets. Releases signed with a different key can't update ones signed with this key, so you'd need to uninstall once after switching.
 
 | Secret | Value |
 | --- | --- |
 | `ANDROID_KEYSTORE_BASE64` | The PKCS12 keystore, base64-encoded |
 | `ANDROID_KEYSTORE_PASSWORD` | Its password (also the key's) |
 | `ANDROID_KEY_ALIAS` | The key's alias |
-
-Without them the APK is signed with the runner's throwaway debug key: it installs, but won't update over a release signed differently.
 
 ## Setup
 

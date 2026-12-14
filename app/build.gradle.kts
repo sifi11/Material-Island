@@ -18,23 +18,21 @@ android {
     }
 
     signingConfigs {
-        // Set by the release workflow from repository secrets; without them a
-        // release build is signed with the debug key so it still installs.
-        val keystore = System.getenv("RELEASE_KEYSTORE")
-        if (keystore != null) {
-            create("release") {
-                storeFile = file(keystore)
-                storeType = "pkcs12"
-                storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
-                keyPassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
-            }
+        // Every release must be signed with the same key, or Android refuses to install it over the
+        // last one. The key is kept in the repo (signing/release.p12) so every build uses it; the
+        // RELEASE_KEYSTORE* environment variables can point at a different key instead.
+        create("release") {
+            storeFile = System.getenv("RELEASE_KEYSTORE")?.let(::file) ?: rootProject.file("signing/release.p12")
+            storeType = "pkcs12"
+            storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD") ?: "material-island"
+            keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: "material-island"
+            keyPassword = System.getenv("RELEASE_KEYSTORE_PASSWORD") ?: "material-island"
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
