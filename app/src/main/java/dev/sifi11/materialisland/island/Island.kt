@@ -6,7 +6,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +29,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 /**
@@ -43,6 +44,8 @@ private const val CompactMaxFraction = 0.36f
 /** Shadow depth of the open card; the overlay window grows by this much around it. */
 private val ShadowRoom = 16.dp
 private val NotificationBodyHeight = 84.dp
+/** Extra room under a notification for its buttons. */
+private val NotificationActionsHeight = 40.dp
 private val MediaBodyHeight = 100.dp
 private val ChargingGreen = Color(0xFF7DDC8E)
 
@@ -123,15 +126,20 @@ fun Island(
                     )
                 }
                 .pointerInput(Unit) {
-                    var total = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { total = 0f },
-                        onVerticalDrag = { change, dy -> total += dy; change.consume() },
+                    var dx = 0f
+                    var dy = 0f
+                    detectDragGestures(
+                        onDragStart = { dx = 0f; dy = 0f },
+                        onDrag = { change, amount -> dx += amount.x; dy += amount.y; change.consume() },
                         onDragEnd = end@{
                             val threshold = 24.dp.toPx()
+                            val music = shown == IslandContent.MediaCompact || shown == IslandContent.MediaExpanded
                             when {
-                                total < -threshold -> actions.dismissCurrent()
-                                total > threshold && shown == IslandContent.MediaCompact -> actions.setMediaExpanded(true)
+                                // Sideways on the music island changes track: left for the next one, right for the previous.
+                                music && abs(dx) > abs(dy) && abs(dx) > threshold ->
+                                    actions.media(if (dx < 0) MediaCommand.Next else MediaCommand.Previous)
+                                dy < -threshold -> actions.dismissCurrent()
+                                dy > threshold && shown == IslandContent.MediaCompact -> actions.setMediaExpanded(true)
                                 else -> return@end
                             }
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -156,7 +164,7 @@ fun Island(
                     Box(Modifier.fillMaxSize().then(fixedSize)) {
                         when (shownContent) {
                             IslandContent.Idle -> Unit
-                            is IslandContent.Event -> EventContent(shownContent.event, g)
+                            is IslandContent.Event -> EventContent(shownContent.event, g, actions)
                             IslandContent.MediaCompact -> state.media?.let { MediaCompactContent(it, g) }
                             IslandContent.MediaExpanded -> state.media?.let { MediaExpandedContent(it, g, actions) }
                         }
@@ -175,7 +183,8 @@ private fun boxFor(content: IslandContent, g: IslandGeometry, size: IslandSize):
         IslandContent.MediaCompact -> compact(IconSide) to g.pillHeight
         IslandContent.MediaExpanded -> g.expandedWidth to g.pillHeight + MediaBodyHeight
         is IslandContent.Event -> when (content.event) {
-            is IslandEvent.Notification -> g.expandedWidth to g.pillHeight + NotificationBodyHeight
+            is IslandEvent.Notification -> g.expandedWidth to g.pillHeight + NotificationBodyHeight +
+                (if (content.event.actions.isEmpty()) 0.dp else NotificationActionsHeight)
             is IslandEvent.Unlocked -> compact(IconSide) to g.pillHeight
             else -> compact(LabelSide) to g.pillHeight
         }
@@ -231,8 +240,8 @@ private fun SplitAroundCamera(
 
 /** Compact events: an icon on the left of the camera and a detail on its right. Notifications open as a card. */
 @Composable
-private fun EventContent(event: IslandEvent, geometry: IslandGeometry) {
-    if (event is IslandEvent.Notification) return NotificationContent(event, geometry)
+private fun EventContent(event: IslandEvent, geometry: IslandGeometry, actions: IslandActions) {
+    if (event is IslandEvent.Notification) return NotificationContent(event, geometry, actions)
     val scheme = MaterialTheme.colorScheme
     val (icon, tint) = when (event) {
         is IslandEvent.Charging -> if (event.connected) Icons.Rounded.BatteryChargingFull to ChargingGreen
@@ -242,12 +251,20 @@ private fun EventContent(event: IslandEvent, geometry: IslandGeometry) {
             event.isAudioDevice -> Icons.Rounded.Headphones to scheme.primary
             else -> Icons.Rounded.Bluetooth to scheme.primary
         }
+        is IslandEvent.LowBattery -> Icons.Rounded.BatteryAlert to scheme.error
+        is IslandEvent.Ringer -> when (event.mode) {
+            RingerMode.Ring -> Icons.Rounded.NotificationsActive to scheme.primary
+            RingerMode.Vibrate -> Icons.Rounded.Vibration to scheme.primary
+            RingerMode.Silent -> Icons.Rounded.NotificationsOff to scheme.error
+        }
         else -> Icons.Rounded.LockOpen to scheme.primary
     }
     SplitAroundCamera(geometry, expanded = false, left = { PoppingIcon(icon, tint) }) {
         when (event) {
             is IslandEvent.Charging -> CompactLabel("${event.levelPercent}%", tint)
             is IslandEvent.Bluetooth -> CompactLabel(event.deviceName, Color.White, marquee = true)
+            is IslandEvent.LowBattery -> CompactLabel("${event.levelPercent}%", tint)
+            is IslandEvent.Ringer -> CompactLabel(event.mode.label, Color.White, marquee = true)
             else -> PoppingIcon(Icons.Rounded.CheckCircle, tint, delayMs = 120)
         }
     }
@@ -282,7 +299,7 @@ private fun MediaCompactContent(media: MediaInfo, geometry: IslandGeometry) = Sp
 )
 
 @Composable
-private fun NotificationContent(event: IslandEvent.Notification, geometry: IslandGeometry) {
+private fun NotificationContent(event: IslandEvent.Notification, geometry: IslandGeometry, actions: IslandActions) {
     val scheme = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     Column(Modifier.fillMaxSize()) {
@@ -310,6 +327,18 @@ private fun NotificationContent(event: IslandEvent.Notification, geometry: Islan
             Column(Modifier.weight(1f)) {
                 if (event.title.isNotBlank()) Line(event.title, type.titleSmall, scheme.onSurface)
                 if (event.text.isNotBlank()) Line(event.text, type.bodyMedium, scheme.onSurfaceVariant, maxLines = 2)
+            }
+        }
+        if (event.actions.isNotEmpty()) {
+            // Lined up with the text above, past the avatar.
+            Row(Modifier.fillMaxWidth().padding(start = 66.dp, end = 16.dp, top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                event.actions.forEach { action ->
+                    FilledTonalButton(
+                        onClick = { actions.runNotificationAction(action) },
+                        modifier = Modifier.weight(1f, fill = false).height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) { Line(action.title, type.labelLarge, scheme.onSecondaryContainer) }
+                }
             }
         }
     }

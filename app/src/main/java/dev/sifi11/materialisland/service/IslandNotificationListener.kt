@@ -11,6 +11,7 @@ import androidx.core.graphics.drawable.toBitmap
 import dev.sifi11.materialisland.island.IslandBus
 import dev.sifi11.materialisland.island.IslandEvent
 import dev.sifi11.materialisland.island.IslandPrefs
+import dev.sifi11.materialisland.island.NotificationAction
 import dev.sifi11.materialisland.media.MediaTracker
 
 /**
@@ -78,6 +79,11 @@ class IslandNotificationListener : NotificationListenerService() {
             appIcon = appInfo?.let { runCatching { pm.getApplicationIcon(it).toBitmap(96, 96) }.getOrNull() },
             largeIcon = n.getLargeIcon()?.toBitmapOrNull(),
             contentIntent = n.contentIntent,
+            // Buttons that need typed input (replies) can't be answered from the island.
+            actions = n.actions.orEmpty()
+                .filter { it.actionIntent != null && !it.title.isNullOrBlank() && it.remoteInputs.isNullOrEmpty() }
+                .take(2)
+                .map { NotificationAction(it.title.toString(), it.actionIntent) },
         )
     }
 

@@ -54,7 +54,7 @@ Tap the gear icon for **Settings**:
 
 - **Visibility**: *Always visible* keeps a small black capsule around the camera; *When needed* hides the island until something happens.
 - **Size**: *Small*, *Medium* or *Large*, for how far the compact island reaches beside the camera. Pick the largest that stays clear of your clock and status icons; changing it shows a sample at your camera.
-- **Pop out for**: switch each kind of event on or off.
+- **Pop out for**: switch each kind of event on or off: notifications, music, charging, Bluetooth, unlocking, low battery (at 20%, 10% and 5% while unplugged) and switching between ring, vibrate and silent.
 - **Hide Android's own pop-ups** (optional): while the island is on, new notifications pop out only from the island (they still go to the notification shade). Android only lets an app change this after a one-time command from a computer with USB debugging:
 
   ```sh
@@ -65,11 +65,18 @@ Tap the gear icon for **Settings**:
 
 Every animation can be tried from the preview card at the top of both screens.
 
+### Gestures
+
+- **Tap** a notification to open it, or tap one of its buttons (such as *Mark as read*) to use it without leaving what you're doing. Buttons that need typed replies aren't shown.
+- **Swipe up** to put the island away; **swipe down** on the music island to open it.
+- **Swipe left or right** on the music island to skip to the next or previous track.
+- **Long-press** the music island to open the music app.
+
 ## How it works
 
 | Piece | Role |
 | --- | --- |
-| `service/IslandAccessibilityService` | Owns the overlay window, positions it on the camera cutout, queues events, and listens for charging, Bluetooth ACL and `USER_PRESENT` broadcasts |
+| `service/IslandAccessibilityService` | Owns the overlay window, positions it on the camera cutout, queues events, and listens for charging, battery level, ringer mode, Bluetooth ACL and `USER_PRESENT` broadcasts |
 | `service/IslandNotificationListener` | Filters posted notifications (skips silent, ongoing, group-summary, media and DND-suppressed ones) and hosts the media tracker |
 | `media/MediaTracker` | Follows active `MediaSession`s, publishes what's playing and runs transport controls |
 | `island/IslandModel` | Events, settings, UI state and `IslandBus`, the in-process flow between event sources and the overlay |

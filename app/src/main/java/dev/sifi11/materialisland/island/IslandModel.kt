@@ -20,6 +20,8 @@ sealed interface IslandEvent {
     data class Notification(
         val key: String, val packageName: String, val appLabel: String, val title: String, val text: String,
         val appIcon: Bitmap?, val largeIcon: Bitmap?, val contentIntent: PendingIntent?,
+        /** The notification's own buttons (up to two, without reply fields), shown under the text. */
+        val actions: List<NotificationAction> = emptyList(),
         override val durationMs: Long = 5_000,
     ) : IslandEvent
 
@@ -30,7 +32,18 @@ sealed interface IslandEvent {
     ) : IslandEvent
 
     data class Unlocked(override val durationMs: Long = 1_800) : IslandEvent
+
+    /** The battery dropped past a warning level while not charging. */
+    data class LowBattery(val levelPercent: Int, override val durationMs: Long = 4_000) : IslandEvent
+
+    /** The phone switched between ring, vibrate and silent. */
+    data class Ringer(val mode: RingerMode, override val durationMs: Long = 2_000) : IslandEvent
 }
+
+/** A button from a notification, such as "Mark as read" or "Archive". */
+data class NotificationAction(val title: String, val intent: PendingIntent?)
+
+enum class RingerMode(val label: String) { Ring("Ring"), Vibrate("Vibrate"), Silent("Silent") }
 
 /** What is currently (or was most recently) playing, from the active media session. */
 data class MediaInfo(
@@ -75,6 +88,8 @@ class IslandPrefs(context: Context) {
     var charging by Flag(KEY_CHARGING)
     var bluetooth by Flag(KEY_BLUETOOTH)
     var unlock by Flag(KEY_UNLOCK)
+    var lowBattery by Flag(KEY_LOW_BATTERY)
+    var ringer by Flag(KEY_RINGER)
 
     /** Keep a small black capsule around the camera even when nothing is happening. */
     var alwaysVisible by Flag(KEY_ALWAYS_VISIBLE, default = false)
@@ -94,6 +109,8 @@ class IslandPrefs(context: Context) {
         is IslandEvent.Charging -> charging
         is IslandEvent.Bluetooth -> bluetooth
         is IslandEvent.Unlocked -> unlock
+        is IslandEvent.LowBattery -> lowBattery
+        is IslandEvent.Ringer -> ringer
     }
 
     private inner class Flag(private val key: String, private val default: Boolean = true) {
@@ -108,6 +125,8 @@ class IslandPrefs(context: Context) {
         const val KEY_CHARGING = "charging"
         const val KEY_BLUETOOTH = "bluetooth"
         const val KEY_UNLOCK = "unlock"
+        const val KEY_LOW_BATTERY = "low_battery"
+        const val KEY_RINGER = "ringer"
         /** Kept from the old "show idle pill" switch so existing choices carry over. */
         const val KEY_ALWAYS_VISIBLE = "idle_pill"
         const val KEY_SIZE = "size"
@@ -176,6 +195,7 @@ class IslandUiState {
 interface IslandActions {
     fun dismissCurrent()
     fun openNotification(event: IslandEvent.Notification)
+    fun runNotificationAction(action: NotificationAction)
     fun media(command: MediaCommand)
     fun setMediaExpanded(expanded: Boolean)
 }
