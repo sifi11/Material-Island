@@ -79,6 +79,12 @@ class IslandPrefs(context: Context) {
     /** Keep a small black capsule around the camera even when nothing is happening. */
     var alwaysVisible by Flag(KEY_ALWAYS_VISIBLE, default = false)
 
+    /** Hide Android's own notification pop-ups while the island shows notifications instead. */
+    var replaceSystemPopups by Flag(KEY_REPLACE_POPUPS, default = false)
+
+    /** Set while this app has turned the system pop-ups off, so they can be turned back on even after a crash. */
+    var popupsSuppressed by Flag(KEY_POPUPS_SUPPRESSED, default = false)
+
     var size: IslandSize
         get() = IslandSize.entries.getOrElse(prefs.getInt(KEY_SIZE, 1)) { IslandSize.Medium }
         set(value) = prefs.edit { putInt(KEY_SIZE, value.ordinal) }
@@ -105,6 +111,8 @@ class IslandPrefs(context: Context) {
         /** Kept from the old "show idle pill" switch so existing choices carry over. */
         const val KEY_ALWAYS_VISIBLE = "idle_pill"
         const val KEY_SIZE = "size"
+        const val KEY_REPLACE_POPUPS = "replace_popups"
+        const val KEY_POPUPS_SUPPRESSED = "popups_suppressed"
     }
 }
 

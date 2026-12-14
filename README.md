@@ -55,6 +55,13 @@ Tap the gear icon for **Settings**:
 - **Visibility**: *Always visible* keeps a small black capsule around the camera; *When needed* hides the island until something happens.
 - **Size**: *Small*, *Medium* or *Large*, for how far the compact island reaches beside the camera. Pick the largest that stays clear of your clock and status icons; changing it shows a sample at your camera.
 - **Pop out for**: switch each kind of event on or off.
+- **Hide Android's own pop-ups** (optional): while the island is on, new notifications pop out only from the island (they still go to the notification shade). Android only lets an app change this after a one-time command from a computer with USB debugging:
+
+  ```sh
+  adb shell pm grant dev.sifi11.materialisland android.permission.WRITE_SECURE_SETTINGS
+  ```
+
+  The pop-ups come back when the island is turned off, in landscape, or when the option is switched off.
 
 Every animation can be tried from the preview card at the top of both screens.
 

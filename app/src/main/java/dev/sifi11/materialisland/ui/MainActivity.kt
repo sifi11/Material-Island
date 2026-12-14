@@ -1,6 +1,8 @@
 package dev.sifi11.materialisland.ui
 
 import android.Manifest
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothManager
 import android.content.*
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -36,6 +38,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.sifi11.materialisland.island.*
 import dev.sifi11.materialisland.service.IslandAccessibilityService
+import dev.sifi11.materialisland.service.SystemPopups
 import dev.sifi11.materialisland.update.*
 import kotlinx.coroutines.*
 
@@ -70,6 +73,8 @@ private fun App(resumeCount: Int) {
     BackHandler(inSettings) { inSettings = false }
 
     val preview = remember { IslandPreview(scope, prefs) }
+    // If the island stopped without cleaning up (crash, force stop), give the system its pop-ups back.
+    LaunchedEffect(resumeCount) { if (!IslandBus.overlayRunning) SystemPopups.sync(context, prefs, islandActive = false) }
     fun tryEvent(event: IslandEvent) {
         preview.show(event)
         if (IslandBus.overlayRunning) IslandBus.post(event)
@@ -109,7 +114,7 @@ private fun App(resumeCount: Int) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 item { PreviewCard(preview, onEvent = ::tryEvent) }
-                if (settings) settingsItems(prefs, preview) else homeItems(resumeCount, snackbar)
+                if (settings) settingsItems(prefs, preview, resumeCount) else homeItems(resumeCount, snackbar)
             }
         }
     }
@@ -157,9 +162,17 @@ private fun LazyListScope.homeItems(resumeCount: Int, snackbar: SnackbarHostStat
     }
 }
 
-private val SampleBluetooth = IslandEvent.Bluetooth(true, "Pixel Buds Pro", isAudioDevice = true)
+/** A sample Bluetooth pop-out, named after one of the user's own paired headphones when the app may read names. */
+private fun sampleBluetooth(context: Context): IslandEvent.Bluetooth {
+    val name = runCatching {
+        context.getSystemService(BluetoothManager::class.java)?.adapter?.bondedDevices
+            ?.firstOrNull { it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO }
+            ?.let { it.alias ?: it.name }
+    }.getOrNull()
+    return IslandEvent.Bluetooth(true, name ?: "Headphones", isAudioDevice = true)
+}
 
-private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPreview) {
+private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPreview, resumeCount: Int) {
     item {
         Section("Island") {
             var alwaysVisible by remember { mutableStateOf(prefs.alwaysVisible) }
@@ -176,6 +189,7 @@ private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPrevi
             }
             HorizontalDivider()
             var size by remember { mutableStateOf(prefs.size) }
+            val context = LocalContext.current
             Choice(
                 "Size",
                 "How far the island reaches beside the camera. Pick the largest that stays clear of your clock and status icons.",
@@ -185,8 +199,9 @@ private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPrevi
                 prefs.size = it
                 preview.state.size = it
                 // Show the widest compact island so the fit can be judged at the real camera too.
-                preview.show(SampleBluetooth)
-                if (IslandBus.overlayRunning) IslandBus.post(SampleBluetooth)
+                val sample = sampleBluetooth(context)
+                preview.show(sample)
+                if (IslandBus.overlayRunning) IslandBus.post(sample)
             }
         }
     }
@@ -197,6 +212,29 @@ private fun LazyListScope.settingsItems(prefs: IslandPrefs, preview: IslandPrevi
             PrefSwitch(Icons.Rounded.BatteryChargingFull, "Charging started or stopped", prefs.charging) { prefs.charging = it }
             PrefSwitch(Icons.Rounded.Bluetooth, "Bluetooth connected or disconnected", prefs.bluetooth) { prefs.bluetooth = it }
             PrefSwitch(Icons.Rounded.LockOpen, "Phone unlocked", prefs.unlock) { prefs.unlock = it }
+        }
+    }
+    item {
+        Section("System pop-ups") {
+            val context = LocalContext.current
+            val title = "Hide Android's own pop-ups"
+            if (remember(resumeCount) { SystemPopups.canControl(context) }) {
+                PrefSwitch(
+                    Icons.Rounded.NotificationsOff, title, prefs.replaceSystemPopups,
+                    subtitle = "While the island is on, new notifications pop out only from the island; they still go to " +
+                        "the notification shade. Incoming calls may show full screen instead of as a pop-up.",
+                ) { prefs.replaceSystemPopups = it }
+            } else {
+                SetupRow(
+                    Icons.Rounded.NotificationsOff, title,
+                    "Android only lets an app do this after a one-time command from a computer with USB debugging: " +
+                        SystemPopups.GRANT_COMMAND,
+                    done = false, action = "Copy",
+                ) {
+                    context.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("adb command", SystemPopups.GRANT_COMMAND))
+                }
+            }
         }
     }
 }
@@ -282,7 +320,8 @@ private fun PreviewCard(preview: IslandPreview, onEvent: (IslandEvent) -> Unit) 
             }
             PreviewChip(Icons.Rounded.MusicNote, "Music", preview::playMusic)
             PreviewChip(Icons.Rounded.BatteryChargingFull, "Charging") { onEvent(IslandEvent.Charging(true, 64)) }
-            PreviewChip(Icons.Rounded.Bluetooth, "Bluetooth") { onEvent(SampleBluetooth) }
+            val context = LocalContext.current
+            PreviewChip(Icons.Rounded.Bluetooth, "Bluetooth") { onEvent(sampleBluetooth(context)) }
             PreviewChip(Icons.Rounded.LockOpen, "Unlock") { onEvent(IslandEvent.Unlocked()) }
         }
     }
@@ -410,12 +449,16 @@ private fun <T> Choice(title: String, subtitle: String, options: List<T>, select
 }
 
 @Composable
-private fun PrefSwitch(icon: ImageVector, title: String, initial: Boolean, onChange: (Boolean) -> Unit) {
+private fun PrefSwitch(icon: ImageVector, title: String, initial: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
     var checked by remember { mutableStateOf(initial) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(16.dp))
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        Spacer(Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = { checked = it; onChange(it) })
     }
 }

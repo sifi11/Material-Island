@@ -16,8 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,6 +40,8 @@ private val IconSide = 38.dp
 private val LabelSide = 50.dp
 /** Hard cap on the compact island, whatever the size setting, so it never reaches the status bar items. */
 private const val CompactMaxFraction = 0.36f
+/** Shadow depth of the open card; the overlay window grows by this much around it. */
+private val ShadowRoom = 16.dp
 private val NotificationBodyHeight = 84.dp
 private val MediaBodyHeight = 100.dp
 private val ChargingGreen = Color(0xFF7DDC8E)
@@ -80,15 +81,21 @@ fun Island(
     val background by animateColorAsState(
         if (expanded) scheme.surfaceContainerHigh else Color.Black, tween(250), label = "background",
     )
+    // The open card floats: a soft shadow and a hairline edge so it reads clearly over any wallpaper or app.
+    val shadowRoom by animateDpAsState(if (expanded) ShadowRoom else 0.dp, springDp, label = "shadowRoom")
+    val edge by animateColorAsState(if (expanded) Color.White.copy(alpha = 0.12f) else Color.Transparent, label = "edge")
     val visible = !state.hidden && (content != IslandContent.Idle || state.alwaysVisible)
     val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(200), label = "alpha")
 
     val position = if (onBoundsChanged != null) {
         val callback by rememberUpdatedState(onBoundsChanged)
         LaunchedEffect(Unit) {
-            snapshotFlow { Triple(centerX - width / 2, width, height) }.collect { (l, w, h) -> callback(l, w, h) }
+            // The window also covers the shadow beside and below the card, so it isn't cut off.
+            snapshotFlow { Triple(centerX - width / 2 - shadowRoom, width + shadowRoom * 2, height + shadowRoom) }
+                .collect { (l, w, h) -> callback(l, w, h) }
         }
-        Modifier
+        // The window has a fixed size; let the card be smaller than it rather than stretched to fill it.
+        Modifier.wrapContentSize(Alignment.TopStart).offset { IntOffset(shadowRoom.roundToPx(), 0) }
     } else {
         Modifier.offset { IntOffset((centerX - width / 2).roundToPx(), 0) }
     }
@@ -101,8 +108,9 @@ fun Island(
                 .then(position)
                 .size(width, height)
                 .graphicsLayer { this.alpha = alpha }
-                .clip(RoundedCornerShape(corner))
+                .shadow(shadowRoom * 0.75f, RoundedCornerShape(corner), clip = true)
                 .background(background)
+                .border(1.dp, edge, RoundedCornerShape(corner))
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { onTap(shown, actions) },
