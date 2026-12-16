@@ -8,7 +8,10 @@ import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.media.AudioManager
+import android.app.RemoteInput
+import android.net.Uri
 import android.os.*
+import android.provider.Settings
 import android.util.Log
 import android.view.*
 import android.view.WindowManager.LayoutParams as WindowParams
@@ -19,6 +22,8 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
+import androidx.core.os.bundleOf
 import androidx.lifecycle.*
 import androidx.savedstate.*
 import dev.sifi11.materialisland.island.*
@@ -60,12 +65,22 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
     private val lastBluetoothEvent = HashMap<String, Pair<Boolean, Long>>()
     private var lastBatteryPercent = -1
     private var lastRinger: RingerMode? = null
+    private var panelJob: Job? = null
+    private var shortcutsJob: Job? = null
+    private lateinit var controls: QuickControlsController
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             IslandPrefs.KEY_ALWAYS_VISIBLE -> state.alwaysVisible = prefs.alwaysVisible
             IslandPrefs.KEY_SIZE -> state.size = prefs.size
             IslandPrefs.KEY_MEDIA -> onMedia(IslandBus.media.value)
+            IslandPrefs.KEY_PROGRESS -> state.progress = IslandBus.progress.value.takeIf { prefs.progress }
+            IslandPrefs.KEY_PALETTE -> state.palette = prefs.palette
+            IslandPrefs.KEY_DITHER -> state.ditherIntensity = prefs.ditherIntensity
+            IslandPrefs.KEY_ANIMATION_SPEED -> state.animationSpeed = prefs.animationSpeed
+            IslandPrefs.KEY_IDLE_TAP -> state.idleTap = prefs.idleTap
+            IslandPrefs.KEY_IDLE_LONG_PRESS -> state.idleLongPress = prefs.idleLongPress
+            IslandPrefs.KEY_SHORTCUTS -> loadShortcuts()
             IslandPrefs.KEY_REPLACE_POPUPS, IslandPrefs.KEY_NOTIFICATIONS -> syncSystemPopups()
             in IslandPrefs.CameraKeys -> {
                 updateGeometry()
@@ -106,6 +121,13 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         prefs = IslandPrefs(this)
         state.alwaysVisible = prefs.alwaysVisible
         state.size = prefs.size
+        state.palette = prefs.palette
+        state.ditherIntensity = prefs.ditherIntensity
+        state.animationSpeed = prefs.animationSpeed
+        state.idleTap = prefs.idleTap
+        state.idleLongPress = prefs.idleLongPress
+        loadShortcuts()
+        controls = QuickControlsController(this) { state.controls = controls.read() }.also(QuickControlsController::start)
         prefs.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
 
         attachOverlay()
@@ -122,6 +144,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         scope.launch { IslandBus.events.collect { if (prefs.allows(it)) queue.trySend(it) } }
         scope.launch { runQueue() }
         scope.launch { IslandBus.media.collect(::onMedia) }
+        scope.launch { IslandBus.progress.collect { state.progress = it.takeIf { prefs.progress } } }
         scope.launch { snapshotFlow { state.interactive }.distinctUntilChanged().collect(::setTouchable) }
         // In landscape the island hides, so the system's own pop-ups come back there.
         scope.launch { snapshotFlow { state.hidden }.distinctUntilChanged().collect { syncSystemPopups() } }
@@ -134,6 +157,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
     override fun onDestroy() {
         IslandBus.overlayRunning = false
         scope.cancel()
+        if (::controls.isInitialized) controls.stop()
         if (::prefs.isInitialized) SystemPopups.sync(this, prefs, islandActive = false)
         runCatching { unregisterReceiver(systemReceiver) }
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
@@ -158,8 +182,10 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         val container = object : FrameLayout(this) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
                 if (ev.actionMasked != MotionEvent.ACTION_OUTSIDE) return super.dispatchTouchEvent(ev)
-                // A tap anywhere else folds an open music card back up.
+                // A tap anywhere else folds an open music card or panel back up, and puts the keyboard away.
                 if (state.mediaExpanded && state.current == null) setMediaExpanded(false)
+                if (state.replying) setReplying(false)
+                if (state.panel != null) openPanel(null)
                 return false
             }
         }
@@ -174,7 +200,9 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             WindowParams.WRAP_CONTENT,
             WindowParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowParams.FLAG_NOT_FOCUSABLE or WindowParams.FLAG_NOT_TOUCHABLE or WindowParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowParams.FLAG_LAYOUT_NO_LIMITS or WindowParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                WindowParams.FLAG_LAYOUT_NO_LIMITS or WindowParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                // Without this, the window would swallow every touch on screen while it's focusable for a reply.
+                WindowParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -249,16 +277,22 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             dismissSignal.tryReceive() // drop stale signals (the channels are conflated)
             expandSignal.tryReceive()
             state.notificationExpanded = false
+            openPanel(null)
             state.current = event
             var timeout = event.durationMs
             while (true) {
                 val expanded = withTimeoutOrNull(timeout) {
                     select<Boolean> { dismissSignal.onReceive { false }; expandSignal.onReceive { true } }
                 }
-                if (expanded != true) break
-                // Opened to read: give it longer before putting it away.
-                timeout = ExpandedNotificationMs
+                if (expanded == true) {
+                    // Opened to read: give it longer before putting it away.
+                    timeout = ExpandedNotificationMs
+                } else if (expanded == null && state.replying) {
+                    // Still typing a reply: don't take the card away.
+                    timeout = ReplyingMs
+                } else break
             }
+            setReplying(false)
             state.current = null
             state.notificationExpanded = false
             delay(300) // let the shrink animation breathe before the next pop
@@ -266,7 +300,101 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
     }
 
     override fun dismissCurrent() {
-        if (state.current != null) dismissSignal.trySend(Unit) else setMediaExpanded(false)
+        if (state.current != null) dismissSignal.trySend(Unit)
+        else if (state.panel != null) openPanel(null)
+        else setMediaExpanded(false)
+    }
+
+    override fun openPanel(panel: IslandPanel?) {
+        panelJob?.cancel()
+        if (panel == IslandPanel.Controls) state.controls = controls.read()
+        state.panel = panel
+        if (panel != null) restartPanelTimer()
+    }
+
+    /** A panel closes by itself when left alone; touching a control starts the wait over. */
+    private fun restartPanelTimer() {
+        panelJob?.cancel()
+        panelJob = scope.launch { delay(PanelIdleMs); state.panel = null }
+    }
+
+    override fun launchShortcut(shortcut: Shortcut) {
+        packageManager.getLaunchIntentForPackage(shortcut.packageName)?.let { intent ->
+            runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                .onFailure { Log.w(TAG, "Couldn't launch ${shortcut.packageName}", it) }
+        }
+        openPanel(null)
+    }
+
+    override fun setVolume(fraction: Float) {
+        controls.setVolume(fraction)
+        state.controls = state.controls.copy(volume = fraction.coerceIn(0f, 1f))
+        restartPanelTimer()
+    }
+
+    override fun setBrightness(fraction: Float) {
+        controls.setBrightness(fraction)
+        state.controls = state.controls.copy(brightness = fraction.coerceIn(0f, 1f).takeIf { state.controls.brightness != null })
+        restartPanelTimer()
+    }
+
+    override fun setTorch(on: Boolean, level: Float) {
+        controls.setTorch(on, level)
+        state.controls = state.controls.copy(torchOn = on, torchLevel = level.coerceIn(0f, 1f))
+        restartPanelTimer()
+    }
+
+    override fun requestBrightnessAccess() {
+        val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(intent) }.onFailure { Log.w(TAG, "Couldn't open the brightness permission page", it) }
+        openPanel(null)
+    }
+
+    /** The island's window is normally not focusable, so it never steals the keyboard; a reply field needs it to. */
+    override fun setReplying(replying: Boolean) {
+        state.replying = replying
+        val lp = layoutParams ?: return
+        val flag = WindowParams.FLAG_NOT_FOCUSABLE
+        lp.flags = if (replying) lp.flags and flag.inv() else lp.flags or flag
+        lp.softInputMode = if (replying) {
+            WindowParams.SOFT_INPUT_STATE_VISIBLE or WindowParams.SOFT_INPUT_ADJUST_NOTHING
+        } else WindowParams.SOFT_INPUT_STATE_UNSPECIFIED
+        relayout()
+    }
+
+    override fun sendReply(event: IslandEvent.Notification, text: String) {
+        val reply = event.reply ?: return
+        val fillIn = Intent()
+        RemoteInput.addResultsToIntent(arrayOf(reply.remoteInput), fillIn, bundleOf(reply.remoteInput.resultKey to text))
+        runCatching { reply.intent.send(this, 0, fillIn) }.onFailure { Log.w(TAG, "Couldn't send the reply", it) }
+        setReplying(false)
+        dismissCurrent()
+    }
+
+    override fun openProgress(progress: LiveProgress) {
+        progress.contentIntent?.let { intent ->
+            runCatching { PendingIntents.sendAllowingBackgroundStart(intent) }
+                .onFailure { Log.w(TAG, "Couldn't open the download's app", it) }
+        }
+    }
+
+    /** Resolves the pinned apps' names and icons off the main thread; apps that were uninstalled are skipped. */
+    private fun loadShortcuts() {
+        val packages = prefs.shortcuts
+        shortcutsJob?.cancel()
+        shortcutsJob = scope.launch {
+            val resolved = withContext(Dispatchers.Default) {
+                packages.mapNotNull { pkg ->
+                    val info = runCatching { packageManager.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@mapNotNull null
+                    Shortcut(
+                        pkg, packageManager.getApplicationLabel(info).toString(),
+                        runCatching { packageManager.getApplicationIcon(info).toBitmap(96, 96) }.getOrNull(),
+                    )
+                }
+            }
+            state.shortcuts = resolved
+        }
     }
 
     override fun expandNotification() {
@@ -379,5 +507,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         const val TAG = "IslandService"
         val LowBatteryLevels = listOf(20, 10, 5)
         const val ExpandedNotificationMs = 8_000L
+        const val ReplyingMs = 60_000L
+        const val PanelIdleMs = 6_000L
     }
 }
