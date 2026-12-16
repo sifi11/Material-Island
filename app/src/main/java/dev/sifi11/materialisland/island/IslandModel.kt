@@ -344,8 +344,11 @@ class IslandUiState {
     var palette by mutableStateOf(DitherPalette.SLATE)
     var ditherIntensity by mutableFloatStateOf(1f)
     var animationSpeed by mutableStateOf(AnimationSpeed.Normal)
+    /** What tapping, and long-pressing or double-tapping, the resting island opens. */
+    var idleTap by mutableStateOf(IdleGesture.Controls)
+    var idleLongPress by mutableStateOf(IdleGesture.Shortcuts)
     /** Whether the resting island answers taps (it does when it's always visible and a gesture is set). */
-    var idleTouchable by mutableStateOf(false)
+    val idleTouchable: Boolean get() = idleTap != IdleGesture.Nothing || idleLongPress != IdleGesture.Nothing
 
     /** The running download or other progress, shown when nothing else is. */
     var progress by mutableStateOf<LiveProgress?>(null)
