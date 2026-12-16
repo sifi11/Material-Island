@@ -16,6 +16,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // The Dither design system's Compose library: github.com/sifi11/dither-design
+        maven("https://jitpack.io") { content { includeGroup("com.github.sifi11") } }
     }
 }
 
