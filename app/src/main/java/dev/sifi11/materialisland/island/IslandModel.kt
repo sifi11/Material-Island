@@ -374,6 +374,10 @@ class IslandUiState {
             it == IslandContent.MediaExpanded || it is IslandContent.Panel || (it as? IslandContent.Event)?.expanded == true
         }
 
+    /** On screen as a capsule that may stay for hours: always visible, or beside music or a download. */
+    val resting: Boolean
+        get() = !hidden && !placing && !expanded && (content != IslandContent.Idle || alwaysVisible)
+
     val interactive: Boolean
         get() = !hidden && (content != IslandContent.Idle || (idleTouchable && alwaysVisible))
 }
