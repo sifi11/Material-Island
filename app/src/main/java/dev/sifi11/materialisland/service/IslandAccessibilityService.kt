@@ -49,6 +49,10 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
     private val state = IslandUiState()
     private var root: FrameLayout? = null
     private var layoutParams: WindowParams? = null
+    /** The window's true position, before [pixelShift]. */
+    private var windowX = 0
+    private var windowY = 0
+    private lateinit var pixelShift: PixelShift
 
     // Compose needs a lifecycle and saved-state owner; a window added from a service has neither.
     private val lifecycleRegistry = LifecycleRegistry(this)
@@ -83,6 +87,8 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             IslandPrefs.KEY_SHORTCUTS -> loadShortcuts()
             IslandPrefs.KEY_REPLACE_POPUPS, IslandPrefs.KEY_NOTIFICATIONS -> syncSystemPopups()
             in IslandPrefs.CameraKeys -> {
+                // Line it up with the lens from its true position; it drifts on from there.
+                pixelShift.reset()
                 updateGeometry()
                 // Show the island where it now sits while it's being moved, even if it's normally hidden.
                 placingJob?.cancel()
@@ -119,6 +125,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         super.onServiceConnected()
         windowManager = getSystemService(WindowManager::class.java)
         prefs = IslandPrefs(this)
+        pixelShift = PixelShift(resources.displayMetrics.density)
         state.alwaysVisible = prefs.alwaysVisible
         state.size = prefs.size
         state.palette = prefs.palette
@@ -143,6 +150,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
 
         scope.launch { IslandBus.events.collect { if (prefs.allows(it)) queue.trySend(it) } }
         scope.launch { runQueue() }
+        scope.launch { shiftPixels() }
         scope.launch { IslandBus.media.collect(::onMedia) }
         scope.launch { IslandBus.progress.collect { state.progress = it.takeIf { prefs.progress } } }
         scope.launch { snapshotFlow { state.interactive }.distinctUntilChanged().collect(::setTouchable) }
@@ -238,7 +246,9 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             pillHeight = pillHeight,
             screenWidth = screenWidth,
         )
-        lp.y = ((camera.centerY - pillHeight / 2).coerceAtLeast(2.dp).value * density).roundToInt()
+        windowY = ((camera.centerY - pillHeight / 2).coerceAtLeast(2.dp).value * density).roundToInt()
+        lp.x = windowX + pixelShift.x
+        lp.y = windowY + pixelShift.y
         if (applyLayout) relayout()
     }
 
@@ -250,12 +260,27 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
     private fun fitWindowTo(left: Dp, width: Dp, height: Dp) {
         val lp = layoutParams ?: return
         val density = resources.displayMetrics.density
-        val x = (left.value * density).roundToInt()
+        windowX = (left.value * density).roundToInt()
+        val x = windowX + pixelShift.x
         val w = ceil(width.value * density).toInt().coerceAtLeast(1)
         val h = ceil(height.value * density).toInt().coerceAtLeast(1)
         if (lp.x == x && lp.width == w && lp.height == h) return
         lp.x = x; lp.width = w; lp.height = h
         relayout()
+    }
+
+    /** Drifts the island by a pixel now and then while it rests on screen, against burn-in (see [PixelShift]). */
+    private suspend fun shiftPixels() {
+        val power = getSystemService(PowerManager::class.java)
+        while (true) {
+            delay(PixelShift.StepMs)
+            val lp = layoutParams ?: continue
+            if (!state.resting || !power.isInteractive) continue
+            pixelShift.step()
+            lp.x = windowX + pixelShift.x
+            lp.y = windowY + pixelShift.y
+            relayout()
+        }
     }
 
     private fun setTouchable(touchable: Boolean) {

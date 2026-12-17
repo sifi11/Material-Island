@@ -66,7 +66,7 @@ Open **Material Island** and turn on:
 
 Tap the gear icon for **Settings**:
 
-- **Visibility**: *Always visible* keeps a small black capsule around the camera; *When needed* hides the island until something happens.
+- **Visibility**: *Always visible* keeps a small black capsule around the camera; *When needed* hides the island until something happens. To protect OLED screens from burn-in, the capsule drifts around the camera by a single pixel a minute, too little to notice.
 - **Camera position**: *Automatic* uses the camera cutout Android reports. If the island isn't on your camera (or your phone reports no cutout), pick *Custom* and move it with the *Left to right*, *From the top* and *Camera size* sliders, or the *Left*, *Center* and *Right* shortcuts. While you adjust it, the island shows at your camera with an outline so you can line it up with the lens; *Reset* goes back to the detected spot.
 - **Size**: *Small*, *Medium* or *Large*, for how big the symbols beside the camera are. Pick the largest that stays clear of your clock and status icons; changing it shows a sample at your camera.
 - **Look**: the Dither palette (Slate, Graphite, Moss, Dune, Plum, Harbor), the app's theme (System, Light, Soft, White, Dark, Black), how strong the pixel layer is, and how quickly the island springs (*Relaxed*, *Normal*, *Brisk*).
@@ -101,6 +101,7 @@ Every animation can be tried from the preview card at the top of both screens.
 | `service/IslandNotificationListener` | Filters posted notifications (skips silent, ongoing, group-summary, media and DND-suppressed ones), follows ones with progress bars, finds reply actions and hosts the media tracker |
 | `media/MediaTracker` | Follows active `MediaSession`s, publishes what's playing and runs transport controls |
 | `island/IslandModel` | Events, settings (including the custom camera spot), UI state and `IslandBus`, the in-process flow between event sources and the overlay |
+| `service/PixelShift` | The slow one-pixel drift that keeps a resting island from burning in |
 | `service/QuickControlsController` | Reads and sets media volume, screen brightness and the flashlight for the quick controls card |
 | `island/Island.kt` | The Compose UI in Dither: spring-animated capsule ↔ card morph, laid out around the camera, cards that dither in, and the animated compact symbols |
 | `ui/` | Setup, settings, a live in-app preview and updates, in Dither |
