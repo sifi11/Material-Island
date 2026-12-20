@@ -96,6 +96,8 @@ private val MediaBodyHeight = 100.dp
 private val ControlRowHeight = 44.dp
 private val ShortcutsBodyHeight = 72.dp
 private val CardCorner = Radius.xl
+/** How soon after a tap on the resting island another one makes it a double tap, from release to release. */
+private const val DoubleTapMs = 400L
 
 /** Where the camera's center sits, measured from the island's own left edge. */
 private val LocalCameraX = staticCompositionLocalOf { 0.dp }
@@ -159,7 +161,6 @@ fun Island(
 
     val shown by rememberUpdatedState(content)
     val haptics = LocalHapticFeedback.current
-    val idle = content == IslandContent.Idle
     val shape = RoundedCornerShape(corner)
     fun idleGesture(gesture: IdleGesture) {
         val panel = when (gesture) {
@@ -178,13 +179,19 @@ fun Island(
             .clip(shape)
             .background(Color.Black)
             .border(Dp.Hairline, edge, shape)
-            // Double tap is only listened for on the resting island, so other taps aren't held back waiting for a second one.
-            .pointerInput(idle) {
+            // No onDoubleTap here: it would hold every single tap back until a second one could no longer come.
+            // The first tap acts right away instead, and a quick second one swaps in what double-tapping opens.
+            .pointerInput(Unit) {
+                var idleTapAt: Long? = null
                 detectTapGestures(
-                    onDoubleTap = if (idle) { _ -> idleGesture(state.idleLongPress) } else null,
                     onTap = {
-                        when (val now = shown) {
-                            IslandContent.Idle -> idleGesture(state.idleTap)
+                        val now = shown
+                        val time = SystemClock.uptimeMillis()
+                        val second = idleTapAt?.let { time - it <= DoubleTapMs } == true
+                        idleTapAt = null
+                        when {
+                            second && (now == IslandContent.Idle || now is IslandContent.Panel) -> idleGesture(state.idleLongPress)
+                            now == IslandContent.Idle -> { idleTapAt = time; idleGesture(state.idleTap) }
                             else -> onTap(now, state, actions)
                         }
                     },
