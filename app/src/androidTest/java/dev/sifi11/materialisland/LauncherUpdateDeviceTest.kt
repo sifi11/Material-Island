@@ -31,6 +31,15 @@ class LauncherUpdateDeviceTest {
 
     @Test fun updatesThroughTheLauncher() {
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        assertTrue("The app didn't open", device.wait(Until.hasObject(By.pkg(app.packageName).depth(0)), 20_000))
+        // Updates is below the setup steps, and only asks once it's on screen.
+        waitFor("the Updates section") {
+            if (state == null) {
+                device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4, device.displayWidth / 2, device.displayHeight / 3, 20)
+                Thread.sleep(1_000)
+            }
+            state != null
+        }
         // GitHub may refuse a busy test machine, and that has to reach this app too.
         waitFor("an answer from GitHub") { state in setOf(State.Current, State.Available, State.Failed) }
         report("checked")
@@ -64,7 +73,7 @@ class LauncherUpdateDeviceTest {
     }
 
     private fun waitFor(what: String, met: () -> Boolean) {
-        val end = System.currentTimeMillis() + 90_000
+        val end = System.currentTimeMillis() + 60_000
         while (!met()) {
             if (System.currentTimeMillis() > end) throw AssertionError("Waited too long for $what; it is at ${LauncherLink.update.value}")
             Thread.sleep(50)
