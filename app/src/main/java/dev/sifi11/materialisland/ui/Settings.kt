@@ -258,7 +258,7 @@ private fun LookSection(prefs: IslandPrefs, preview: IslandPreview, look: AppLoo
     }
 }
 
-private val GestureLabels = mapOf(IdleGesture.Controls to "Controls", IdleGesture.Shortcuts to "Quick launch", IdleGesture.Nothing to "Nothing")
+internal val GestureLabels = mapOf(IdleGesture.Controls to "Controls", IdleGesture.Shortcuts to "Quick launch", IdleGesture.Nothing to "Nothing")
 
 @Composable
 private fun GesturesSection(prefs: IslandPrefs, preview: IslandPreview) = Group("Gestures") {

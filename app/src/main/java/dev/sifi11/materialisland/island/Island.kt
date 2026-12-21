@@ -181,7 +181,9 @@ fun Island(
             .border(Dp.Hairline, edge, shape)
             // No onDoubleTap here: it would hold every single tap back until a second one could no longer come.
             // The first tap acts right away instead, and a quick second one swaps in what double-tapping opens.
-            .pointerInput(Unit) {
+            // Hidden, or resting with no gestures set, it lets touches through, as the overlay's window does.
+            .pointerInput(state.interactive) {
+                if (!state.interactive) return@pointerInput
                 var idleTapAt: Long? = null
                 detectTapGestures(
                     onTap = {
@@ -207,7 +209,8 @@ fun Island(
                     },
                 )
             }
-            .pointerInput(Unit) {
+            .pointerInput(state.interactive) {
+                if (!state.interactive) return@pointerInput
                 var dx = 0f
                 var dy = 0f
                 detectDragGestures(

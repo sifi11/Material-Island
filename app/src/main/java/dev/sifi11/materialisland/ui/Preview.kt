@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,16 +43,36 @@ internal class IslandPreview(private val scope: CoroutineScope, prefs: IslandPre
     var customCamera by mutableStateOf(prefs.customCamera?.takeIf { prefs.cameraCustom })
     /** Across the preview, where the "camera" sits, mirroring where it is on the phone. */
     val cameraFraction: Float get() = (customCamera ?: detectedCamera)?.xFraction ?: 0.5f
+    /** Ends the current event; music and downloads carry on underneath it, as on the real island. */
     private var job: Job? = null
+    private var mediaEndJob: Job? = null
+    private var mediaCollapseJob: Job? = null
     private var placingJob: Job? = null
     private var panelJob: Job? = null
     private var progressJob: Job? = null
 
     fun show(event: IslandEvent) {
+        clearEvent()
+        state.current = event
+        job = scope.launch { delay(event.durationMs); state.current = null }
+    }
+
+    /** Puts away the event or card on top, so what's started next is seen right away. */
+    private fun clearEvent() {
         job?.cancel()
-        state.panel = null
+        openPanel(null)
+        state.replying = false
         state.notificationExpanded = false
-        job = scope.launch { state.current = event; delay(event.durationMs); state.current = null }
+        state.current = null
+    }
+
+    /** Opens a card the way a gesture does: from the resting island, with nothing else on it. */
+    fun openFromRest(panel: IslandPanel) {
+        clearEvent()
+        endMusic()
+        progressJob?.cancel()
+        state.progress = null
+        openPanel(panel)
     }
 
     /** Outlines the island for a moment, as the real one is while its camera spot changes. */
@@ -69,24 +90,32 @@ internal class IslandPreview(private val scope: CoroutineScope, prefs: IslandPre
     }
 
     fun playMusic() {
-        job?.cancel()
-        state.current = null
+        clearEvent()
         state.media = MediaInfo(
             packageName = "preview", appLabel = "Music", title = "Midnight Drive", artist = "The Placeholders", art = null,
             isPlaying = true, durationMs = 214_000, positionMs = 48_000,
             positionUpdatedAt = SystemClock.elapsedRealtime(), playbackSpeed = 1f,
         )
         state.mediaVisible = true
-        state.mediaExpanded = false
-        job = scope.launch {
-            delay(10_000)
-            state.mediaExpanded = false
-            state.mediaVisible = false
-        }
+        setMediaExpanded(false)
+        endMusicIn(SampleSongMs)
+    }
+
+    private fun endMusicIn(ms: Long) {
+        mediaEndJob?.cancel()
+        mediaEndJob = scope.launch { delay(ms); endMusic() }
+    }
+
+    private fun endMusic() {
+        setMediaExpanded(false)
+        state.mediaVisible = false
+        mediaEndJob?.cancel()
     }
 
     /** A pretend download that fills over a few seconds, then leaves. */
     fun download() {
+        clearEvent()
+        endMusic() // music would cover it
         progressJob?.cancel()
         progressJob = scope.launch {
             val start = SystemClock.elapsedRealtime()
@@ -102,8 +131,9 @@ internal class IslandPreview(private val scope: CoroutineScope, prefs: IslandPre
     }
 
     override fun dismissCurrent() {
-        state.current = null
-        state.mediaExpanded = false
+        if (state.current != null) clearEvent()
+        else if (state.panel != null) openPanel(null)
+        else setMediaExpanded(false)
     }
 
     override fun openNotification(event: IslandEvent.Notification) = dismissCurrent()
@@ -112,14 +142,27 @@ internal class IslandPreview(private val scope: CoroutineScope, prefs: IslandPre
 
     override fun media(command: MediaCommand) {
         val media = state.media ?: return
+        if (command == MediaCommand.OpenApp) return setMediaExpanded(false)
+        if (state.mediaExpanded) setMediaExpanded(true, collapseMs = 6_000)
         if (command != MediaCommand.PlayPause) return
         val now = SystemClock.elapsedRealtime()
         // Freeze the position where it is when pausing, rather than jumping back to the last sample.
         val position = if (media.isPlaying) media.positionMs + (now - media.positionUpdatedAt) else media.positionMs
         state.media = media.copy(isPlaying = !media.isPlaying, positionMs = position, positionUpdatedAt = now)
+        // A paused song stays on the island for a while, so it can be resumed.
+        endMusicIn(if (media.isPlaying) PausedSongMs else SampleSongMs)
     }
 
-    override fun setMediaExpanded(expanded: Boolean) { state.mediaExpanded = expanded }
+    override fun setMediaExpanded(expanded: Boolean) = setMediaExpanded(expanded, collapseMs = 8_000)
+
+    /** The open card folds back up by itself, and the sample song plays on until after it has. */
+    private fun setMediaExpanded(expanded: Boolean, collapseMs: Long) {
+        mediaCollapseJob?.cancel()
+        state.mediaExpanded = expanded
+        if (!expanded) return
+        mediaCollapseJob = scope.launch { delay(collapseMs); state.mediaExpanded = false }
+        if (state.media?.isPlaying == true) endMusicIn(SampleSongMs)
+    }
 
     override fun openPanel(panel: IslandPanel?) {
         panelJob?.cancel()
@@ -153,6 +196,12 @@ internal class IslandPreview(private val scope: CoroutineScope, prefs: IslandPre
     override fun openProgress(progress: LiveProgress) {
         progressJob?.cancel()
         state.progress = null
+    }
+
+    private companion object {
+        /** How long the sample song plays; longer than its card stays open. */
+        const val SampleSongMs = 10_000L
+        const val PausedSongMs = 20_000L
     }
 }
 
@@ -206,6 +255,11 @@ internal fun PreviewCard(preview: IslandPreview, onEvent: (IslandEvent) -> Unit)
                 Box(Modifier.offset(x = cameraX - PreviewCamera / 2, y = 9.dp).size(PreviewCamera).background(Color(0xFF0E0E12), RoundedCornerShape(6.dp)))
             }
         }
+        Text(
+            visibilityHint(preview.state),
+            Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp),
+            style = Dither.type.small, color = colors.textSecondary,
+        )
         FlowRow(
             Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -228,11 +282,27 @@ internal fun PreviewCard(preview: IslandPreview, onEvent: (IslandEvent) -> Unit)
             PreviewChip(Icons.Rounded.BatteryAlert, "Low battery") { onEvent(IslandEvent.LowBattery(15)) }
             PreviewChip(Icons.Rounded.Vibration, "Vibrate") { onEvent(IslandEvent.Ringer(RingerMode.Vibrate)) }
             PreviewChip(Icons.Rounded.NotificationsActive, "Ring") { onEvent(IslandEvent.Ringer(RingerMode.Ring)) }
-            PreviewChip(Icons.Rounded.Tune, "Controls") { preview.openPanel(IslandPanel.Controls) }
-            PreviewChip(Icons.Rounded.Apps, "Quick launch") { preview.openPanel(IslandPanel.Shortcuts) }
+            // Only the cards the resting island would open with the current settings.
+            if (preview.state.canOpen(IdleGesture.Controls)) {
+                PreviewChip(Icons.Rounded.Tune, "Controls") { preview.openFromRest(IslandPanel.Controls) }
+            }
+            if (preview.state.canOpen(IdleGesture.Shortcuts)) {
+                PreviewChip(Icons.Rounded.Apps, "Quick launch") { preview.openFromRest(IslandPanel.Shortcuts) }
+            }
             PreviewChip(Icons.Rounded.Download, "Download", preview::download)
         }
     }
+}
+
+/** Says what the island does between events, with the current visibility and gestures. */
+private fun visibilityHint(state: IslandUiState): String {
+    if (!state.alwaysVisible) {
+        return "When needed: hidden until something happens. Controls and quick launch need “Always visible” in Settings."
+    }
+    val gestures = listOf("tap" to state.idleTap, "long-press or double-tap" to state.idleLongPress)
+        .filter { it.second != IdleGesture.Nothing }
+        .joinToString(", ") { (gesture, opens) -> "$gesture for ${GestureLabels.getValue(opens).lowercase()}" }
+    return "Always visible: rests around the camera" + if (gestures.isEmpty()) "." else "; $gestures."
 }
 
 private val PreviewCamera: Dp = 12.dp
