@@ -51,10 +51,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          apk="material-island-$TAG.apk"
+          apk="dither-island-$TAG.apk"
           cp app/build/outputs/apk/release/app-release.apk "$apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$apk" --clobber
           else
-            gh release create "$TAG" "$apk" --target "$GITHUB_SHA" --title "Material Island $TAG" --generate-notes
+            gh release create "$TAG" "$apk" --target "$GITHUB_SHA" --title "Dither Island $TAG" --generate-notes
           fi

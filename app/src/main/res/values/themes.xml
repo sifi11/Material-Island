@@ -1,6 +1,6 @@
 <resources>
     <!-- The window background stays the default; Dither paints the real one, in whatever mode is chosen. -->
-    <style name="Theme.MaterialIsland" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.DitherIsland" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

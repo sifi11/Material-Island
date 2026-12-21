@@ -217,7 +217,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             gravity = Gravity.TOP or Gravity.START
             layoutInDisplayCutoutMode = WindowParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             fitInsetsTypes = 0
-            title = "MaterialIsland"
+            title = "DitherIsland"
         }
         layoutParams = lp
         updateGeometry(applyLayout = false)
