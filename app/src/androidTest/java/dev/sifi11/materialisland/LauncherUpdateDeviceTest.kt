@@ -45,9 +45,10 @@ class LauncherUpdateDeviceTest {
         report("checked")
         if (state != State.Available) return
 
-        val download = device.wait(Until.findObject(By.text("Download")), 10_000)
+        // The preview has a Download chip too, further up.
+        val download = device.wait(Until.findObjects(By.text("Download")), 10_000)?.maxByOrNull { it.visibleBounds.top }
         assertNotNull("No Download button", download)
-        download.click()
+        download!!.click()
         // The launcher only takes a release signed like the installed app, which a debug build isn't.
         waitFor("the download") { state in setOf(State.Ready, State.Failed) }
         report("downloaded")
