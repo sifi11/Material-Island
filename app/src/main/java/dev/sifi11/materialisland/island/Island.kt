@@ -734,7 +734,7 @@ private fun ShortcutsContent(shortcuts: List<Shortcut>, geometry: IslandGeometry
         CardHeader(geometry, "Quick launch")
         if (shortcuts.isEmpty()) {
             Text(
-                "Pick apps for quick launch in Material Island's settings.",
+                "Pick apps for quick launch in Dither Island's settings.",
                 Modifier.padding(horizontal = 18.dp, vertical = 10.dp), Dither.colors.textSecondary, style = Dither.type.small,
             )
             return@Column

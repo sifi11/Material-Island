@@ -10,6 +10,7 @@ android {
     }
 
     defaultConfig {
+        // From when this was Material Island. Changing it would make a separate app that can't update the installed one.
         applicationId = "dev.sifi11.materialisland"
         // Material You dynamic color requires Android 12 (API 31).
         minSdk = 31

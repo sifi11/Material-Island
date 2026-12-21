@@ -1,6 +1,6 @@
-# Material Island
+# Dither Island
 
-A Material You "dynamic island" for Android. A small capsule wraps your front camera and pops out with one tiny animated symbol on each side of the lens, no words:
+A "dynamic island" for Android. A small capsule wraps your front camera and pops out with one tiny animated symbol on each side of the lens, no words:
 
 - **Notifications**: the app's icon and the sender's picture (or a ringing bell). Tap to open, swipe down or long-press to read it with its buttons, swipe up to dismiss.
 - **Music**: album art and a live equalizer while something plays. Tap for play/pause, skip and a progress bar; long-press to open the player.
@@ -30,7 +30,7 @@ The app and the island use [Dither](https://github.com/sifi11/dither-design), a 
 
 ## Install
 
-Download the APK from the latest [release](../../releases/latest), or a debug build (`material-island-debug`) from the latest [Build workflow run](../../actions/workflows/build.yml), or build it yourself:
+Download the APK from the latest [release](../../releases/latest), or a debug build (`dither-island-debug`) from the latest [Build workflow run](../../actions/workflows/build.yml), or build it yourself:
 
 ```sh
 ./gradlew assembleDebug
@@ -39,17 +39,21 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 Once installed, the app checks GitHub for new releases each time you open it and can update itself from the **Updates** section (Android asks you to allow installing apps the first time, and to confirm each update).
 
-With [Dither Launcher](https://github.com/sifi11/dither-launcher) installed, the launcher does that work instead, as it does for Dither Keyboard: updates show up in its *Settings → Updates* too, and **Install** here opens it to finish. A launcher too old to know about Material Island is left alone, and the app updates itself as before.
+With [Dither Launcher](https://github.com/sifi11/dither-launcher) installed, the launcher does that work instead, as it does for Dither Keyboard: updates show up in its *Settings → Updates* too, and **Install** here opens it to finish. A launcher too old to know about Dither Island is left alone, and the app updates itself as before.
 
 The two also share a theme, as Dither Keyboard does: see *Look* below.
 
 Requires Android 12 (API 31) or newer. Building needs JDK 17+ and the Android SDK (platform 37.2).
 
+### It used to be Material Island
+
+Versions up to 0.9.0 were called Material Island. They update to Dither Island like to any other version, with settings and permissions kept. For that to work, some things keep the old name: the app's ID (`dev.sifi11.materialisland`) and the signing key. The old repository address redirects here for as long as no new repository takes the name `Material-Island`. `versionCode` is the Release workflow's run number, which has to keep counting up, so that workflow must stay in `release.yml`.
+
 ### Making a release
 
 Push a tag like `v0.2.0`, or run the [Release workflow](../../actions/workflows/release.yml) with a version. It builds a minified release APK, signs it, and publishes it as a GitHub release with generated notes. The tag sets `versionName`; the run number sets `versionCode`.
 
-Every release is signed with the key in `signing/release.p12` (password and alias `material-island`), so each one installs over the last and the in-app updater works. That key is public on purpose, so builds need no setup. The catch is that anyone can sign an APK with it that Android would accept as an update to Material Island, so only install APKs from this repo's releases.
+Every release is signed with the key in `signing/release.p12` (password and alias `material-island`), so each one installs over the last and the in-app updater works. That key is public on purpose, so builds need no setup. The catch is that anyone can sign an APK with it that Android would accept as an update to Dither Island, so only install APKs from this repo's releases.
 
 To sign with a private key instead, set these repository secrets. Releases signed with a different key can't update ones signed with this key, so you'd need to uninstall once after switching.
 
@@ -61,9 +65,9 @@ To sign with a private key instead, set these repository secrets. Releases signe
 
 ## Setup
 
-Open **Material Island** and turn on:
+Open **Dither Island** and turn on:
 
-1. **Show the island**: Settings › Accessibility › Material Island. An accessibility overlay is the only kind of window an app can draw over the status bar and camera cutout, and over the lock screen. The service doesn't read any screen content.
+1. **Show the island**: Settings › Accessibility › Dither Island. An accessibility overlay is the only kind of window an app can draw over the status bar and camera cutout, and over the lock screen. The service doesn't read any screen content.
    - Sideloaded apps on Android 13+ get a greyed-out switch at first. Go to *App info › ⋮ › Allow restricted settings*, then try again.
 2. **Notifications & music**: notification access. This is what lets the island see new notifications and the active media session.
 3. **Bluetooth device names** (optional): the Nearby devices permission, so the island can say *which* headphones connected.

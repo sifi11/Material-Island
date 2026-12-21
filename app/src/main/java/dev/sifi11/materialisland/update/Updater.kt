@@ -41,7 +41,8 @@ sealed interface UpdateState {
  */
 object Updater {
     private const val TAG = "Updater"
-    private const val REPO = "sifi11/Material-Island"
+    /** Called Material-Island up to 0.9.0. Those versions still update through GitHub's redirect, so that name must stay unused. */
+    private const val REPO = "sifi11/dither-island"
 
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -179,7 +180,7 @@ object Updater {
                 _state.value = release?.let { UpdateState.Available(it) } ?: UpdateState.Idle
             PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
                 _state.value = UpdateState.Failed(
-                    "This update is signed differently from the installed app. Uninstall Material Island, " +
+                    "This update is signed differently from the installed app. Uninstall Dither Island, " +
                         "then install the new version from the release page.",
                     release,
                 )

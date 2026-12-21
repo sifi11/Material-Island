@@ -34,7 +34,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MaterialIsland"
+        android:theme="@style/Theme.DitherIsland"
         tools:targetApi="36">
 
         <activity

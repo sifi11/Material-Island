@@ -21,5 +21,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Material Island"
+rootProject.name = "Dither Island"
 include(":app")

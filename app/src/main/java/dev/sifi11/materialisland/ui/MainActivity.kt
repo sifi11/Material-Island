@@ -112,7 +112,7 @@ private fun App(resumeCount: Int) {
                 ) {
                     item {
                         if (settings) ScreenHeader("Settings", onBack = { inSettings = false })
-                        else ScreenHeader("Material Island", large = true) {
+                        else ScreenHeader("Dither Island", large = true) {
                             CircleIconButton(Icons.Rounded.Settings, "Settings", { inSettings = true }, style = CircleStyle.Tonal)
                         }
                     }
@@ -142,7 +142,7 @@ private fun LazyListScope.homeItems(resumeCount: Int, toasts: ToastState) {
         Group("Setup") {
             SetupRow(
                 Icons.Rounded.Accessibility, "Show the island",
-                "Turn on Material Island under Accessibility so it can draw around your camera, even on the lock screen. " +
+                "Turn on Dither Island under Accessibility so it can draw around your camera, even on the lock screen. " +
                     "If the switch is greyed out, open App info › ⋮ › Allow restricted settings first.",
                 done = accessibilityOn, action = "Open",
             ) { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }

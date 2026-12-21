@@ -85,7 +85,7 @@ private fun OwnUpdates(toasts: ToastState) {
         // Android only lets an app install packages once the user allows it for that app.
         if (!context.packageManager.canRequestPackageInstalls()) {
             context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
-            toasts.show("Allow Material Island to install apps, then tap Update again")
+            toasts.show("Allow Dither Island to install apps, then tap Update again")
         } else {
             scope.launch { Updater.install(context, release) }
         }
