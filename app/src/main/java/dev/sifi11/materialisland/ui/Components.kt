@@ -96,12 +96,32 @@ internal fun <T> Choice(
 }
 
 @Composable
-internal fun PrefSwitch(icon: ImageVector, title: String, initial: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) = Cell {
+internal fun PrefSwitch(icon: ImageVector, title: String, initial: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
     var checked by remember { mutableStateOf(initial) }
+    SwitchRow(icon, title, checked, subtitle) { checked = it; onChange(it) }
+}
+
+/** A row that only tells: an icon, a title and a line below it. */
+@Composable
+internal fun InfoRow(icon: ImageVector, title: String, body: String) = Cell {
+    val colors = Dither.colors
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconBadge(icon)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = Dither.type.bodyStrong, color = colors.text)
+            Text(body, style = Dither.type.small, color = colors.textSecondary)
+        }
+    }
+}
+
+/** A switch whose state is kept by the caller, for settings that can also change elsewhere. */
+@Composable
+internal fun SwitchRow(icon: ImageVector, title: String, checked: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) = Cell {
     val colors = Dither.colors
     Row(
         Modifier.fillMaxWidth()
-            .toggleable(checked, role = Role.Switch) { checked = it; onChange(it) }
+            .toggleable(checked, role = Role.Switch, onValueChange = onChange)
             .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

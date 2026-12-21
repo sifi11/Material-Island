@@ -43,6 +43,7 @@ import design.dither.theme.Motion
 import dev.sifi11.materialisland.island.*
 import dev.sifi11.materialisland.service.IslandAccessibilityService
 import dev.sifi11.materialisland.service.SystemPopups
+import dev.sifi11.materialisland.update.LauncherLink
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -74,7 +75,10 @@ private fun App(resumeCount: Int) {
         CameraSpot.detect(context.getSystemService(WindowManager::class.java), context.resources.displayMetrics.density)
     }
     val preview = remember { IslandPreview(scope, prefs) }
-    val look = remember { AppLook(prefs, preview.state) }
+    val look = remember { AppLook(context, prefs, preview.state) }
+    DisposableEffect(look) { look.follow(); onDispose(look::unfollow) }
+    // The launcher may have been installed, updated or removed since.
+    LaunchedEffect(resumeCount) { LauncherLink.refreshLook(context) }
     LaunchedEffect(detectedCamera) { preview.detectedCamera = detectedCamera }
     // If the island stopped without cleaning up (crash, force stop), give the system its pop-ups back.
     LaunchedEffect(resumeCount) { if (!IslandBus.overlayRunning) SystemPopups.sync(context, prefs, islandActive = false) }
@@ -84,7 +88,7 @@ private fun App(resumeCount: Int) {
         else toasts.show("Turn on the island service to see this at your camera too")
     }
 
-    DitherTheme(palette = look.palette, mode = look.mode, ditherIntensity = look.dither) {
+    DitherTheme(palette = look.current.palette, mode = look.current.mode, ditherIntensity = look.current.dither) {
         OverlayScaffold(
             Modifier.background(Dither.colors.bg),
             foreground = {

@@ -189,6 +189,22 @@ class IslandPrefs(context: Context) {
         get() = prefs.getFloat(KEY_DITHER, 1f)
         set(value) = prefs.edit { putFloat(KEY_DITHER, value.coerceIn(0f, 1f)) }
 
+    /** Wear Dither Launcher's theme instead of [ownLook], which is kept for when this is turned off. */
+    var matchLauncher by Flag(KEY_MATCH_LAUNCHER)
+
+    /** The launcher's theme when last heard from, so the island opens in it without waiting; null without a launcher. */
+    var launcherLook: Look?
+        get() = Look.read(prefs.getString(KEY_LAUNCHER_LOOK, null).orEmpty())
+        set(value) { if (value != launcherLook) prefs.edit { putString(KEY_LAUNCHER_LOOK, value?.save()) } }
+
+    /** The theme chosen in this app. */
+    var ownLook: Look
+        get() = Look(palette, themeMode, ditherIntensity)
+        set(value) { palette = value.palette; themeMode = value.mode; ditherIntensity = value.dither }
+
+    /** The theme to draw with. */
+    val look: Look get() = launcherLook?.takeIf { matchLauncher } ?: ownLook
+
     var animationSpeed: AnimationSpeed
         get() = AnimationSpeed.entries.getOrElse(prefs.getInt(KEY_ANIMATION_SPEED, 1)) { AnimationSpeed.Normal }
         set(value) = prefs.edit { putInt(KEY_ANIMATION_SPEED, value.ordinal) }
@@ -271,6 +287,10 @@ class IslandPrefs(context: Context) {
         const val KEY_PALETTE = "palette"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_DITHER = "dither"
+        const val KEY_MATCH_LAUNCHER = "match_launcher"
+        const val KEY_LAUNCHER_LOOK = "launcher_look"
+        /** Everything [look] depends on. */
+        val LookKeys = setOf(KEY_PALETTE, KEY_THEME_MODE, KEY_DITHER, KEY_MATCH_LAUNCHER, KEY_LAUNCHER_LOOK)
         const val KEY_ANIMATION_SPEED = "animation_speed"
         const val KEY_IDLE_TAP = "idle_tap"
         const val KEY_IDLE_LONG_PRESS = "idle_long_press"
@@ -343,6 +363,8 @@ class IslandUiState {
 
     var palette by mutableStateOf(DitherPalette.SLATE)
     var ditherIntensity by mutableFloatStateOf(1f)
+    /** Puts on [look]; its light or dark mode is for the app only, as the island is always dark. */
+    fun wear(look: Look) { palette = look.palette; ditherIntensity = look.dither }
     var animationSpeed by mutableStateOf(AnimationSpeed.Normal)
     /** What tapping, and long-pressing or double-tapping, the resting island opens. */
     var idleTap by mutableStateOf(IdleGesture.Controls)

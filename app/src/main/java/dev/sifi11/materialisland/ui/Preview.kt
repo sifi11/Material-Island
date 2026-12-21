@@ -29,8 +29,7 @@ internal class IslandPreview(private val scope: CoroutineScope, prefs: IslandPre
     val state = IslandUiState().apply {
         alwaysVisible = prefs.alwaysVisible
         size = prefs.size
-        palette = prefs.palette
-        ditherIntensity = prefs.ditherIntensity
+        wear(prefs.look)
         animationSpeed = prefs.animationSpeed
         idleTap = prefs.idleTap
         idleLongPress = prefs.idleLongPress

@@ -41,6 +41,8 @@ Once installed, the app checks GitHub for new releases each time you open it and
 
 With [Dither Launcher](https://github.com/sifi11/dither-launcher) installed, the launcher does that work instead, as it does for Dither Keyboard: updates show up in its *Settings → Updates* too, and **Install** here opens it to finish. A launcher too old to know about Material Island is left alone, and the app updates itself as before.
 
+The two also share a theme, as Dither Keyboard does: see *Look* below.
+
 Requires Android 12 (API 31) or newer. Building needs JDK 17+ and the Android SDK (platform 37.2).
 
 ### Making a release
@@ -71,7 +73,7 @@ Tap the gear icon for **Settings**:
 - **Visibility**: *Always visible* keeps a small black capsule around the camera; *When needed* hides the island until something happens. To protect OLED screens from burn-in, the capsule drifts around the camera by a single pixel a minute, too little to notice. The preview at the top of the app behaves the same way in each mode.
 - **Camera position**: *Automatic* uses the camera cutout Android reports. If the island isn't on your camera (or your phone reports no cutout), pick *Custom* and move it with the *Left to right*, *From the top* and *Camera size* sliders, or the *Left*, *Center* and *Right* shortcuts. While you adjust it, the island shows at your camera with an outline so you can line it up with the lens; *Reset* goes back to the detected spot.
 - **Size**: *Small*, *Medium* or *Large*, for how big the symbols beside the camera are. Pick the largest that stays clear of your clock and status icons; changing it shows a sample at your camera.
-- **Look**: the Dither palette (Slate, Graphite, Moss, Dune, Plum, Harbor), the app's theme (System, Light, Soft, White, Dark, Black), how strong the pixel layer is, and how quickly the island springs (*Relaxed*, *Normal*, *Brisk*).
+- **Look**: the Dither palette (Slate, Graphite, Moss, Dune, Plum, Harbor), the app's theme (System, Light, Soft, White, Dark, Black), how strong the pixel layer is, and how quickly the island springs (*Relaxed*, *Normal*, *Brisk*). With Dither Launcher installed, *Match Dither Launcher* (on by default) shares the palette, theme and pixel layer with it: changing either one changes both. Turn it off to go back to the island's own.
 - **Gestures**: what tapping, and long-pressing or double-tapping, the resting island opens: *Controls*, *Quick launch* or *Nothing*. Needs *Always visible*.
 - **Quick launch**: pick up to six apps for the quick launch card.
 - **Quick controls**: brightness needs Android's *Modify system settings* permission; the row opens it.
@@ -108,7 +110,7 @@ Every animation can be tried from the preview card at the top of both screens.
 | `island/Island.kt` | The Compose UI in Dither: spring-animated capsule ↔ card morph, laid out around the camera, cards that dither in, and the animated compact symbols |
 | `ui/` | Setup, settings, a live in-app preview and updates, in Dither |
 | `update/Updater` | Checks GitHub's latest release and installs its APK through `PackageInstaller` |
-| `update/LauncherLink` | Hands updates over to Dither Launcher when it is installed |
+| `update/LauncherLink` | Hands updates over to Dither Launcher when it is installed, and shares its theme |
 
 ## License
 
