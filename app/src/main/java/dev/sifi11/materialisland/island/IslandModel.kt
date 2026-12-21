@@ -380,6 +380,10 @@ class IslandUiState {
 
     val interactive: Boolean
         get() = !hidden && (content != IslandContent.Idle || (idleTouchable && alwaysVisible))
+
+    /** Whether a gesture on the resting island opens a card for [gesture]: only while it's always visible. */
+    fun canOpen(gesture: IdleGesture): Boolean =
+        alwaysVisible && gesture != IdleGesture.Nothing && (idleTap == gesture || idleLongPress == gesture)
 }
 
 interface IslandActions {
