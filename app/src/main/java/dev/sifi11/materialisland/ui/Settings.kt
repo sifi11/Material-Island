@@ -2,7 +2,9 @@ package dev.sifi11.materialisland.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
@@ -34,20 +36,45 @@ import design.dither.components.*
 import design.dither.theme.*
 import dev.sifi11.materialisland.island.*
 import dev.sifi11.materialisland.service.SystemPopups
+import dev.sifi11.materialisland.update.LauncherLink
+import dev.sifi11.materialisland.update.LookLink
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** The look of the app itself, read by the theme at the root so changes show at once. */
+/** The look of the app and its preview, kept in step with the settings so changes show at once, wherever they're made. */
 @Stable
-internal class AppLook(private val prefs: IslandPrefs, private val island: IslandUiState) {
-    var palette by mutableStateOf(prefs.palette); private set
-    var mode by mutableStateOf(prefs.themeMode); private set
-    var dither by mutableFloatStateOf(prefs.ditherIntensity); private set
+internal class AppLook(private val context: Context, private val prefs: IslandPrefs, private val island: IslandUiState) {
+    var current by mutableStateOf(prefs.look); private set
+    var matching by mutableStateOf(prefs.matchLauncher); private set
 
-    fun choose(palette: DitherPalette) { this.palette = palette; prefs.palette = palette; island.palette = palette }
-    fun choose(mode: ThemeMode) { this.mode = mode; prefs.themeMode = mode }
-    fun choose(dither: Float) { this.dither = dither; prefs.ditherIntensity = dither; island.ditherIntensity = dither }
+    // SharedPreferences only holds its listeners weakly.
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key in IslandPrefs.LookKeys) read() }
+
+    private fun read() {
+        current = prefs.look
+        matching = prefs.matchLauncher
+        island.wear(current)
+    }
+
+    fun follow() {
+        prefs.prefs.registerOnSharedPreferenceChangeListener(listener)
+        read()
+    }
+
+    fun unfollow() = prefs.prefs.unregisterOnSharedPreferenceChangeListener(listener)
+
+    /** Changes the look, in the launcher too while matching it. */
+    fun choose(look: Look) {
+        // Its look is known from last time before it has answered.
+        val shared = matching && (LauncherLink.look.value == LookLink.Linked || prefs.launcherLook != null)
+        if (shared) LauncherLink.pushLook(context, look) else prefs.ownLook = look
+    }
+
+    fun match(launcher: Boolean) {
+        prefs.matchLauncher = launcher
+        if (launcher) LauncherLink.refreshLook(context)
+    }
 }
 
 internal fun androidx.compose.foundation.lazy.LazyListScope.settingsItems(
@@ -212,6 +239,13 @@ private val ThemeLabels = mapOf(
 @Composable
 private fun LookSection(prefs: IslandPrefs, preview: IslandPreview, look: AppLook) = Group("Look") {
     val colors = Dither.colors
+    val current = look.current
+    val link by LauncherLink.look.collectAsState()
+    when (link) {
+        LookLink.None -> Unit
+        LookLink.TooOld -> InfoRow(Icons.Rounded.Sync, "Match Dither Launcher", "Needs a newer Dither Launcher")
+        LookLink.Linked -> SwitchRow(Icons.Rounded.Sync, "Match Dither Launcher", look.matching, "Changing either one changes both", look::match)
+    }
     Cell {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
             Text("Palette", style = Dither.type.bodyStrong, color = colors.text)
@@ -219,9 +253,9 @@ private fun LookSection(prefs: IslandPrefs, preview: IslandPreview, look: AppLoo
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 DitherPalette.entries.forEach { palette ->
-                    val selected = palette == look.palette
+                    val selected = palette == current.palette
                     Column(
-                        Modifier.weight(1f).selectable(selected, role = Role.RadioButton) { look.choose(palette) },
+                        Modifier.weight(1f).selectable(selected, role = Role.RadioButton) { look.choose(current.copy(palette = palette)) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         val swatch = palette.variant(colors.isDark).accent
@@ -241,15 +275,15 @@ private fun LookSection(prefs: IslandPrefs, preview: IslandPreview, look: AppLoo
             Text("Theme", style = Dither.type.bodyStrong, color = colors.text)
             Text("Light or dark for the app. Soft and Black ease glare and save power on OLED.", style = Dither.type.small, color = colors.textSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ThemeLabels.forEach { (mode, name) -> DitherChip(name, mode == look.mode, { look.choose(mode) }) }
+                ThemeLabels.forEach { (mode, name) -> DitherChip(name, mode == current.mode, { look.choose(current.copy(mode = mode)) }) }
             }
         }
     }
     val levels = listOf(0f to "Off", 0.5f to "Low", 1f to "Full")
     Choice(
         "Pixel layer", "The dithered fades and edges. Off swaps them for flat ones.",
-        options = levels, selected = levels.minBy { abs(it.first - look.dither) }, label = { it.second },
-    ) { look.choose(it.first) }
+        options = levels, selected = levels.minBy { abs(it.first - current.dither) }, label = { it.second },
+    ) { look.choose(current.copy(dither = it.first)) }
     var speed by remember { mutableStateOf(prefs.animationSpeed) }
     Choice("Animation speed", "How quickly the island springs open and shut.", AnimationSpeed.entries, speed, { it.name }) {
         speed = it

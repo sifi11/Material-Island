@@ -59,7 +59,6 @@ class LauncherUpdateDeviceTest {
     }
 
     @Test fun reachesNothingElseInTheLauncher() {
-        assertNull(call("theme"))
         assertNull(call("ask", "hello"))
         assertNull(call("run", "nothing"))
     }

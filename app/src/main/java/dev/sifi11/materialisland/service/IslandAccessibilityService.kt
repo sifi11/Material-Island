@@ -28,6 +28,7 @@ import androidx.lifecycle.*
 import androidx.savedstate.*
 import dev.sifi11.materialisland.island.*
 import dev.sifi11.materialisland.media.PendingIntents
+import dev.sifi11.materialisland.update.LauncherLink
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
@@ -79,8 +80,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             IslandPrefs.KEY_SIZE -> state.size = prefs.size
             IslandPrefs.KEY_MEDIA -> onMedia(IslandBus.media.value)
             IslandPrefs.KEY_PROGRESS -> state.progress = IslandBus.progress.value.takeIf { prefs.progress }
-            IslandPrefs.KEY_PALETTE -> state.palette = prefs.palette
-            IslandPrefs.KEY_DITHER -> state.ditherIntensity = prefs.ditherIntensity
+            in IslandPrefs.LookKeys -> state.wear(prefs.look)
             IslandPrefs.KEY_ANIMATION_SPEED -> state.animationSpeed = prefs.animationSpeed
             IslandPrefs.KEY_IDLE_TAP -> state.idleTap = prefs.idleTap
             IslandPrefs.KEY_IDLE_LONG_PRESS -> state.idleLongPress = prefs.idleLongPress
@@ -128,14 +128,15 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         pixelShift = PixelShift(resources.displayMetrics.density)
         state.alwaysVisible = prefs.alwaysVisible
         state.size = prefs.size
-        state.palette = prefs.palette
-        state.ditherIntensity = prefs.ditherIntensity
+        state.wear(prefs.look)
         state.animationSpeed = prefs.animationSpeed
         state.idleTap = prefs.idleTap
         state.idleLongPress = prefs.idleLongPress
         loadShortcuts()
         controls = QuickControlsController(this) { state.controls = controls.read() }.also(QuickControlsController::start)
         prefs.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+        // From here on the launcher's theme changes reach the island, whether or not the app is open.
+        LauncherLink.refreshLook(this)
 
         attachOverlay()
         val filter = IntentFilter().apply {
