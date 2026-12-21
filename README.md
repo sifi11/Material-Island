@@ -39,6 +39,8 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 Once installed, the app checks GitHub for new releases each time you open it and can update itself from the **Updates** section (Android asks you to allow installing apps the first time, and to confirm each update).
 
+With [Dither Launcher](https://github.com/sifi11/dither-launcher) installed, the launcher does that work instead, as it does for Dither Keyboard: updates show up in its *Settings → Updates* too, and **Install** here opens it to finish. A launcher too old to know about Material Island is left alone, and the app updates itself as before.
+
 Requires Android 12 (API 31) or newer. Building needs JDK 17+ and the Android SDK (platform 37.2).
 
 ### Making a release
@@ -106,6 +108,7 @@ Every animation can be tried from the preview card at the top of both screens.
 | `island/Island.kt` | The Compose UI in Dither: spring-animated capsule ↔ card morph, laid out around the camera, cards that dither in, and the animated compact symbols |
 | `ui/` | Setup, settings, a live in-app preview and updates, in Dither |
 | `update/Updater` | Checks GitHub's latest release and installs its APK through `PackageInstaller` |
+| `update/LauncherLink` | Hands updates over to Dither Launcher when it is installed |
 
 ## License
 
