@@ -12,7 +12,6 @@ import dev.sifi11.materialisland.ui.MainActivity
 import dev.sifi11.materialisland.update.LauncherLink
 import dev.sifi11.materialisland.update.LauncherUpdate.State
 import java.io.File
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -45,10 +44,14 @@ class LauncherUpdateDeviceTest {
         report("checked")
         if (state != State.Available) return
 
-        // The preview has a Download chip too, further up.
-        val download = device.wait(Until.findObjects(By.text("Download")), 10_000)?.maxByOrNull { it.visibleBounds.top }
-        assertNotNull("No Download button", download)
-        download!!.click()
+        // The preview has a Download chip too, above the Updates heading.
+        waitFor("the Download button") {
+            // Afresh each time: the test's copy of the screen can be from before the button was there.
+            instrumentation.uiAutomation.clearCache()
+            val heading = device.findObject(By.text("Updates"))?.visibleBounds
+            val button = heading?.let { h -> device.findObjects(By.text("Download")).map { it.visibleCenter }.firstOrNull { it.y > h.bottom } }
+            button != null && device.click(button.x, button.y)
+        }
         // The launcher only takes a release signed like the installed app, which a debug build isn't.
         waitFor("the download") { state in setOf(State.Ready, State.Failed) }
         report("downloaded")
