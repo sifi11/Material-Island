@@ -40,8 +40,8 @@ internal class IslandPreview(private val scope: CoroutineScope, prefs: IslandPre
     /** The camera cutout Android reports, and the user's own camera spot when they've set one. */
     var detectedCamera by mutableStateOf<CameraSpot?>(null)
     var customCamera by mutableStateOf(prefs.customCamera?.takeIf { prefs.cameraCustom })
-    /** Across the preview, where the "camera" sits, mirroring where it is on the phone. */
-    val cameraFraction: Float get() = (customCamera ?: detectedCamera)?.xFraction ?: 0.5f
+    /** The camera the real island wraps around, so the preview takes the same shape; null until it's been detected. */
+    val camera: CameraSpot? get() = customCamera ?: detectedCamera
     /** Ends the current event; music and downloads carry on underneath it, as on the real island. */
     private var job: Job? = null
     private var mediaEndJob: Job? = null
@@ -243,15 +243,16 @@ internal fun PreviewCard(preview: IslandPreview, onEvent: (IslandEvent) -> Unit)
                 .background(colors.high, stage).border(Dp.Hairline, colors.hairlineStrong, stage),
         ) {
             val width = maxWidth
-            val cameraX = width * preview.cameraFraction
-            LaunchedEffect(width, cameraX) {
-                preview.state.geometry =
-                    IslandGeometry(cameraWidth = 12.dp, cameraCenterX = cameraX, pillHeight = 30.dp, screenWidth = width)
+            val camera = preview.camera
+            LaunchedEffect(width, camera) {
+                if (camera != null) preview.state.geometry = IslandGeometry.around(camera, width)
             }
+            val cameraX = width * (camera?.xFraction ?: 0.5f)
+            val cameraY = (preview.state.geometry.pillHeight - PreviewCamera) / 2
             Box(Modifier.fillMaxSize().padding(top = 8.dp)) {
                 Island(preview.state, preview)
                 // The "camera" the capsule wraps around, placed where the phone's own camera is.
-                Box(Modifier.offset(x = cameraX - PreviewCamera / 2, y = 9.dp).size(PreviewCamera).background(Color(0xFF0E0E12), RoundedCornerShape(6.dp)))
+                Box(Modifier.offset(x = cameraX - PreviewCamera / 2, y = cameraY).size(PreviewCamera).background(Color(0xFF0E0E12), RoundedCornerShape(6.dp)))
             }
         }
         Text(

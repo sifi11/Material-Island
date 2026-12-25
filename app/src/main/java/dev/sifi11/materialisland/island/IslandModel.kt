@@ -339,6 +339,17 @@ data class IslandGeometry(
         val EdgeMargin = 8.dp
         val MaxExpandedWidth = 320.dp
         val Default = IslandGeometry(cameraWidth = 24.dp, cameraCenterX = 196.dp, pillHeight = 32.dp, screenWidth = 392.dp)
+
+        /** Tallest the resting capsule gets, however tall the camera cutout is. */
+        val MaxPillHeight = 40.dp
+
+        /** Sizes the island to wrap around [camera], on screen and in the app's preview alike. */
+        fun around(camera: CameraSpot, screenWidth: Dp) = IslandGeometry(
+            cameraWidth = camera.width,
+            cameraCenterX = screenWidth * camera.xFraction,
+            pillHeight = (camera.height + 10.dp).coerceIn(28.dp, MaxPillHeight),
+            screenWidth = screenWidth,
+        )
     }
 }
 

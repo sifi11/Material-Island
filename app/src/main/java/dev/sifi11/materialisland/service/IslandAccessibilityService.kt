@@ -240,14 +240,9 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
 
         val camera = prefs.camera(CameraSpot.detect(windowManager, density))
         val screenWidth = (bounds.width() / density).dp
-        val pillHeight = (camera.height + 10.dp).coerceIn(28.dp, 40.dp)
-        state.geometry = IslandGeometry(
-            cameraWidth = camera.width,
-            cameraCenterX = screenWidth * camera.xFraction,
-            pillHeight = pillHeight,
-            screenWidth = screenWidth,
-        )
-        windowY = ((camera.centerY - pillHeight / 2).coerceAtLeast(2.dp).value * density).roundToInt()
+        val geometry = IslandGeometry.around(camera, screenWidth)
+        state.geometry = geometry
+        windowY = ((camera.centerY - geometry.pillHeight / 2).coerceAtLeast(2.dp).value * density).roundToInt()
         lp.x = windowX + pixelShift.x
         lp.y = windowY + pixelShift.y
         if (applyLayout) relayout()
