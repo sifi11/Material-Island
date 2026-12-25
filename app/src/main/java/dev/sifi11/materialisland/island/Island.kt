@@ -73,6 +73,9 @@ import design.dither.theme.variant
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -96,8 +99,6 @@ private val MediaBodyHeight = 100.dp
 private val ControlRowHeight = 44.dp
 private val ShortcutsBodyHeight = 72.dp
 private val CardCorner = Radius.xl
-/** How soon after a tap on the resting island another one makes it a double tap, from release to release. */
-private const val DoubleTapMs = 400L
 
 /** Where the camera's center sits, measured from the island's own left edge. */
 private val LocalCameraX = staticCompositionLocalOf { 0.dp }
@@ -179,22 +180,32 @@ fun Island(
             .clip(shape)
             .background(Color.Black)
             .border(Dp.Hairline, edge, shape)
-            // No onDoubleTap here: it would hold every single tap back until a second one could no longer come.
-            // The first tap acts right away instead, and a quick second one swaps in what double-tapping opens.
+            // No onDoubleTap here: it would hold back every tap, also on music and notifications. Only a tap on the
+            // resting island waits for a second one, so a double tap never flashes the card a single tap opens.
             // Hidden, or resting with no gestures set, it lets touches through, as the overlay's window does.
             .pointerInput(state.interactive) {
                 if (!state.interactive) return@pointerInput
-                var idleTapAt: Long? = null
+                val scope = CoroutineScope(currentCoroutineContext())
+                var waitingTap: Job? = null
+                var second = false
                 detectTapGestures(
+                    // Touching down again is enough to call off the waiting tap, however long the finger stays.
+                    onPress = {
+                        second = waitingTap?.isActive == true
+                        waitingTap?.cancel()
+                    },
                     onTap = {
                         val now = shown
-                        val time = SystemClock.uptimeMillis()
-                        val second = idleTapAt?.let { time - it <= DoubleTapMs } == true
-                        idleTapAt = null
                         when {
-                            second && (now == IslandContent.Idle || now is IslandContent.Panel) -> idleGesture(state.idleLongPress)
-                            now == IslandContent.Idle -> { idleTapAt = time; idleGesture(state.idleTap) }
-                            else -> onTap(now, state, actions)
+                            now != IslandContent.Idle -> onTap(now, state, actions)
+                            second -> idleGesture(state.idleLongPress)
+                            // Nothing else a second tap could open, so no need to wait for one.
+                            state.idleLongPress == IdleGesture.Nothing || state.idleLongPress == state.idleTap ->
+                                idleGesture(state.idleTap)
+                            else -> waitingTap = scope.launch {
+                                delay(viewConfiguration.doubleTapTimeoutMillis)
+                                if (shown == IslandContent.Idle) idleGesture(state.idleTap)
+                            }
                         }
                     },
                     onLongPress = {
