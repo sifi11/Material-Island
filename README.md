@@ -96,7 +96,7 @@ Every animation can be tried from the preview card at the top of both screens.
 
 - **Tap** a notification to open it, or tap one of its buttons (such as *Mark as read*) to use it without leaving what you're doing. **Reply** opens a text field in the island.
 - **Swipe up** to put the island away; **swipe down** on the music island or a notification to open it.
-- **Long-press** a notification to read it, with its text and buttons.
+- **Long-press** a notification to read it, with its text and buttons. Tap anywhere else to close it, also while replying.
 - **Swipe left or right** on the music island to skip to the next or previous track.
 - **Long-press** the music island to open the music app.
 - **Tap**, **long-press** or **double-tap** the resting island for quick controls or quick launch (see *Gestures*); swipe up, long-press or tap anywhere else to close the card.
