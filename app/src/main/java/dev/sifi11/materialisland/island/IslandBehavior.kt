@@ -139,12 +139,8 @@ class IslandBehavior(private val scope: CoroutineScope, private val effects: Isl
         else openMedia(false)
     }
 
-    /** A tap anywhere else folds an open music card or panel back up, and puts the keyboard away. */
-    fun onOutsideTouch() {
-        if (mediaExpanded && current == null) openMedia(false)
-        if (replying) showReplyField(false)
-        if (panel != null) openPanel(null)
-    }
+    /** A tap anywhere else puts away the open card on top, also while a reply is typed. Compact symbols stay. */
+    fun onOutsideTouch() { if (expanded) dismissCurrent() }
 
     // Notifications
 
@@ -178,7 +174,6 @@ class IslandBehavior(private val scope: CoroutineScope, private val effects: Isl
 
     /** What's playing now, or null when nothing is or music is switched off. */
     fun onMedia(info: MediaInfo?) {
-        val previous = media
         media = info
         if (info == null) {
             mediaHideJob?.cancel()
@@ -186,9 +181,8 @@ class IslandBehavior(private val scope: CoroutineScope, private val effects: Isl
             openMedia(false)
         } else if (info.isPlaying) {
             mediaHideJob?.cancel()
-            val newTrack = previous == null || previous.title != info.title || previous.packageName != info.packageName
             // Music pops out compact (art beside the camera, equalizer on the other side); tap it for the controls.
-            if (newTrack) openMedia(false)
+            // An open card stays open when the track changes, until its own time is up.
             mediaVisible = true
         } else if (mediaHideJob?.isActive != true) {
             // Keep the paused song around for a while so it can be resumed from the island.

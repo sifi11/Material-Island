@@ -183,6 +183,22 @@ class IslandBehaviorTest {
         assertEquals(listOf("PlayPause"), effects.asked)
     }
 
+    @Test fun theMusicCardStaysOpenThroughTrackChanges() = island { island ->
+        island.onMedia(song("One"))
+        island.openMedia(true)
+        pass(5_000)
+        island.media(MediaCommand.Next)
+        island.onMedia(song("Two"))
+        assertEquals(IslandContent.MediaExpanded, island.content)
+        pass(5_999)
+        island.onMedia(song("Three")) // by itself, which doesn't keep the card open for longer
+        assertTrue(island.mediaExpanded)
+        pass(1)
+        assertEquals(IslandContent.MediaCompact, island.content)
+        island.onMedia(song("Four"))
+        assertEquals("new music arrives compact", IslandContent.MediaCompact, island.content)
+    }
+
     @Test fun pausedMusicLeavesAfterAWhileUnlessResumed() = island { island ->
         island.onMedia(song())
         island.onMedia(song(playing = false))
@@ -259,6 +275,33 @@ class IslandBehaviorTest {
         island.openPanel(IslandPanel.Controls)
         island.onOutsideTouch()
         assertNull(island.panel)
+    }
+
+    @Test fun touchingOutsideClosesAnOpenedNotification() = island { island ->
+        island.post(notification())
+        island.expandNotification()
+        island.onOutsideTouch()
+        assertNull(island.current)
+    }
+
+    @Test fun touchingOutsideWhileReplyingClosesTheCardAtOnce() = island { island ->
+        island.post(notification())
+        island.expandNotification()
+        island.showReplyField(true)
+        pass(20_000) // past the card's usual time
+        island.onOutsideTouch()
+        assertNull(island.current)
+        assertFalse(island.replying)
+        assertTrue("nothing is sent", effects.asked.isEmpty())
+    }
+
+    @Test fun touchingOutsideClosesOnlyTheCardOnTop() = island { island ->
+        island.onMedia(song())
+        island.openMedia(true)
+        island.post(notification())
+        island.expandNotification()
+        island.onOutsideTouch()
+        assertEquals(IslandContent.MediaExpanded, island.content)
     }
 
     @Test fun touchingOutsideLeavesACompactEvent() = island { island ->
