@@ -105,10 +105,11 @@ Every animation can be tried from the preview card at the top of both screens.
 
 | Piece | Role |
 | --- | --- |
-| `service/IslandAccessibilityService` | Owns the overlay window, positions it on the camera cutout, queues events, and listens for charging, battery level, ringer mode, Bluetooth ACL and `USER_PRESENT` broadcasts |
+| `service/IslandAccessibilityService` | Owns the overlay window, positions it on the camera cutout, does what the island asks for on the phone, and listens for charging, battery level, ringer mode, Bluetooth ACL and `USER_PRESENT` broadcasts |
 | `service/IslandNotificationListener` | Filters posted notifications (skips silent, ongoing, group-summary, media and DND-suppressed ones), follows ones with progress bars, finds reply actions and hosts the media tracker |
 | `media/MediaTracker` | Follows active `MediaSession`s, publishes what's playing and runs transport controls |
-| `island/IslandModel` | Events, settings (including the custom camera spot), UI state and `IslandBus`, the in-process flow between event sources and the overlay |
+| `island/IslandModel` | Events, settings (including the custom camera spot), how the island looks and `IslandBus`, the in-process flow between event sources and the overlay |
+| `island/IslandBehavior` | Decides what the island shows and for how long: queues events, times cards, music and panels, and answers gestures. The overlay and the preview share it |
 | `service/PixelShift` | The slow one-pixel drift that keeps a resting island from burning in |
 | `service/QuickControlsController` | Reads and sets media volume, screen brightness and the flashlight for the quick controls card |
 | `island/Island.kt` | The Compose UI in Dither: spring-animated capsule ↔ card morph, laid out around the camera, cards that dither in, and the animated compact symbols |

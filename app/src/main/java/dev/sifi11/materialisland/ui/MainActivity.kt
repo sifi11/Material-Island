@@ -83,7 +83,7 @@ private fun App(resumeCount: Int) {
     // If the island stopped without cleaning up (crash, force stop), give the system its pop-ups back.
     LaunchedEffect(resumeCount) { if (!IslandBus.overlayRunning) SystemPopups.sync(context, prefs, islandActive = false) }
     fun tryEvent(event: IslandEvent) {
-        preview.show(event)
+        preview.island.showNow(event)
         if (IslandBus.overlayRunning) IslandBus.post(event)
         else toasts.show("Turn on the island service to see this at your camera too")
     }

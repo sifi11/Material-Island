@@ -8,6 +8,7 @@ import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.media.AudioManager
+import android.app.PendingIntent
 import android.app.RemoteInput
 import android.net.Uri
 import android.os.*
@@ -32,22 +33,20 @@ import dev.sifi11.materialisland.update.LauncherLink
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.selects.select
 
 /**
  * Hosts the island. An accessibility overlay is the only window type a regular app can place
  * over the status bar and camera cutout (and over the lock screen), which is where the island
  * lives. The service does not inspect any accessibility events.
  */
-class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedStateRegistryOwner {
+class IslandAccessibilityService : AccessibilityService(), SavedStateRegistryOwner {
 
     private lateinit var windowManager: WindowManager
     private lateinit var prefs: IslandPrefs
     private val scope = MainScope()
     private val state = IslandUiState()
+    private val island = IslandBehavior(scope, PhoneEffects())
     private var root: FrameLayout? = null
     private var layoutParams: WindowParams? = null
     /** The window's true position, before [pixelShift]. */
@@ -61,16 +60,9 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
     override val lifecycle: Lifecycle get() = lifecycleRegistry
     override val savedStateRegistry get() = savedState.savedStateRegistry
 
-    private val queue = Channel<IslandEvent>(capacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val dismissSignal = Channel<Unit>(Channel.CONFLATED)
-    private val expandSignal = Channel<Unit>(Channel.CONFLATED)
-    private var placingJob: Job? = null
-    private var mediaHideJob: Job? = null
-    private var mediaCollapseJob: Job? = null
     private val lastBluetoothEvent = HashMap<String, Pair<Boolean, Long>>()
     private var lastBatteryPercent = -1
     private var lastRinger: RingerMode? = null
-    private var panelJob: Job? = null
     private var shortcutsJob: Job? = null
     private lateinit var controls: QuickControlsController
 
@@ -79,7 +71,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
             IslandPrefs.KEY_ALWAYS_VISIBLE -> state.alwaysVisible = prefs.alwaysVisible
             IslandPrefs.KEY_SIZE -> state.size = prefs.size
             IslandPrefs.KEY_MEDIA -> onMedia(IslandBus.media.value)
-            IslandPrefs.KEY_PROGRESS -> state.progress = IslandBus.progress.value.takeIf { prefs.progress }
+            IslandPrefs.KEY_PROGRESS -> onProgress(IslandBus.progress.value)
             in IslandPrefs.LookKeys -> state.wear(prefs.look)
             IslandPrefs.KEY_ANIMATION_SPEED -> state.animationSpeed = prefs.animationSpeed
             IslandPrefs.KEY_IDLE_TAP -> state.idleTap = prefs.idleTap
@@ -91,9 +83,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
                 pixelShift.reset()
                 updateGeometry()
                 // Show the island where it now sits while it's being moved, even if it's normally hidden.
-                placingJob?.cancel()
-                state.placing = true
-                placingJob = scope.launch { delay(2_500); state.placing = false }
+                island.place()
             }
         }
     }
@@ -133,7 +123,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         state.idleTap = prefs.idleTap
         state.idleLongPress = prefs.idleLongPress
         loadShortcuts()
-        controls = QuickControlsController(this) { state.controls = controls.read() }.also(QuickControlsController::start)
+        controls = QuickControlsController(this) { island.onControls(controls.read()) }.also(QuickControlsController::start)
         prefs.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
         // From here on the launcher's theme changes reach the island, whether or not the app is open.
         LauncherLink.refreshLook(this)
@@ -149,12 +139,12 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         ContextCompat.registerReceiver(this, systemReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
 
-        scope.launch { IslandBus.events.collect { if (prefs.allows(it)) queue.trySend(it) } }
-        scope.launch { runQueue() }
+        scope.launch { IslandBus.events.collect { if (prefs.allows(it)) island.post(it) } }
         scope.launch { shiftPixels() }
         scope.launch { IslandBus.media.collect(::onMedia) }
-        scope.launch { IslandBus.progress.collect { state.progress = it.takeIf { prefs.progress } } }
-        scope.launch { snapshotFlow { state.interactive }.distinctUntilChanged().collect(::setTouchable) }
+        scope.launch { IslandBus.progress.collect(::onProgress) }
+        scope.launch { snapshotFlow { state.interactive(island) }.distinctUntilChanged().collect(::setTouchable) }
+        scope.launch { snapshotFlow { island.replying }.distinctUntilChanged().collect(::setTakesKeyboard) }
         // In landscape the island hides, so the system's own pop-ups come back there.
         scope.launch { snapshotFlow { state.hidden }.distinctUntilChanged().collect { syncSystemPopups() } }
         IslandBus.overlayRunning = true
@@ -191,15 +181,12 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         val container = object : FrameLayout(this) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
                 if (ev.actionMasked != MotionEvent.ACTION_OUTSIDE) return super.dispatchTouchEvent(ev)
-                // A tap anywhere else folds an open music card or panel back up, and puts the keyboard away.
-                if (state.mediaExpanded && state.current == null) setMediaExpanded(false)
-                if (state.replying) setReplying(false)
-                if (state.panel != null) openPanel(null)
+                island.onOutsideTouch()
                 return false
             }
         }
         container.addView(ComposeView(this).apply {
-            setContent { Island(state, this@IslandAccessibilityService, onBoundsChanged = ::fitWindowTo) }
+            setContent { Island(state, island, onBoundsChanged = ::fitWindowTo) }
         })
         container.setViewTreeLifecycleOwner(this)
         container.setViewTreeSavedStateRegistryOwner(this)
@@ -271,7 +258,7 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         while (true) {
             delay(PixelShift.StepMs)
             val lp = layoutParams ?: continue
-            if (!state.resting || !power.isInteractive) continue
+            if (!state.resting(island) || !power.isInteractive) continue
             pixelShift.step()
             lp.x = windowX + pixelShift.x
             lp.y = windowY + pixelShift.y
@@ -293,111 +280,15 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         runCatching { windowManager.updateViewLayout(view, layoutParams) }
     }
 
-    private suspend fun runQueue() {
-        for (event in queue) {
-            dismissSignal.tryReceive() // drop stale signals (the channels are conflated)
-            expandSignal.tryReceive()
-            state.notificationExpanded = false
-            openPanel(null)
-            state.current = event
-            var timeout = event.durationMs
-            while (true) {
-                val expanded = withTimeoutOrNull(timeout) {
-                    select<Boolean> { dismissSignal.onReceive { false }; expandSignal.onReceive { true } }
-                }
-                if (expanded == true) {
-                    // Opened to read: give it longer before putting it away.
-                    timeout = ExpandedNotificationMs
-                } else if (expanded == null && state.replying) {
-                    // Still typing a reply: don't take the card away.
-                    timeout = ReplyingMs
-                } else break
-            }
-            setReplying(false)
-            state.current = null
-            state.notificationExpanded = false
-            delay(300) // let the shrink animation breathe before the next pop
-        }
-    }
-
-    override fun dismissCurrent() {
-        if (state.current != null) dismissSignal.trySend(Unit)
-        else if (state.panel != null) openPanel(null)
-        else setMediaExpanded(false)
-    }
-
-    override fun openPanel(panel: IslandPanel?) {
-        panelJob?.cancel()
-        if (panel == IslandPanel.Controls) state.controls = controls.read()
-        state.panel = panel
-        if (panel != null) restartPanelTimer()
-    }
-
-    /** A panel closes by itself when left alone; touching a control starts the wait over. */
-    private fun restartPanelTimer() {
-        panelJob?.cancel()
-        panelJob = scope.launch { delay(PanelIdleMs); state.panel = null }
-    }
-
-    override fun launchShortcut(shortcut: Shortcut) {
-        packageManager.getLaunchIntentForPackage(shortcut.packageName)?.let { intent ->
-            runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                .onFailure { Log.w(TAG, "Couldn't launch ${shortcut.packageName}", it) }
-        }
-        openPanel(null)
-    }
-
-    override fun setVolume(fraction: Float) {
-        controls.setVolume(fraction)
-        state.controls = state.controls.copy(volume = fraction.coerceIn(0f, 1f))
-        restartPanelTimer()
-    }
-
-    override fun setBrightness(fraction: Float) {
-        controls.setBrightness(fraction)
-        state.controls = state.controls.copy(brightness = fraction.coerceIn(0f, 1f).takeIf { state.controls.brightness != null })
-        restartPanelTimer()
-    }
-
-    override fun setTorch(on: Boolean, level: Float) {
-        controls.setTorch(on, level)
-        state.controls = state.controls.copy(torchOn = on, torchLevel = level.coerceIn(0f, 1f))
-        restartPanelTimer()
-    }
-
-    override fun requestBrightnessAccess() {
-        val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { startActivity(intent) }.onFailure { Log.w(TAG, "Couldn't open the brightness permission page", it) }
-        openPanel(null)
-    }
-
     /** The island's window is normally not focusable, so it never steals the keyboard; a reply field needs it to. */
-    override fun setReplying(replying: Boolean) {
-        state.replying = replying
+    private fun setTakesKeyboard(takes: Boolean) {
         val lp = layoutParams ?: return
         val flag = WindowParams.FLAG_NOT_FOCUSABLE
-        lp.flags = if (replying) lp.flags and flag.inv() else lp.flags or flag
-        lp.softInputMode = if (replying) {
+        lp.flags = if (takes) lp.flags and flag.inv() else lp.flags or flag
+        lp.softInputMode = if (takes) {
             WindowParams.SOFT_INPUT_STATE_VISIBLE or WindowParams.SOFT_INPUT_ADJUST_NOTHING
         } else WindowParams.SOFT_INPUT_STATE_UNSPECIFIED
         relayout()
-    }
-
-    override fun sendReply(event: IslandEvent.Notification, text: String) {
-        val reply = event.reply ?: return
-        val fillIn = Intent()
-        RemoteInput.addResultsToIntent(arrayOf(reply.remoteInput), fillIn, bundleOf(reply.remoteInput.resultKey to text))
-        runCatching { reply.intent.send(this, 0, fillIn) }.onFailure { Log.w(TAG, "Couldn't send the reply", it) }
-        setReplying(false)
-        dismissCurrent()
-    }
-
-    override fun openProgress(progress: LiveProgress) {
-        progress.contentIntent?.let { intent ->
-            runCatching { PendingIntents.sendAllowingBackgroundStart(intent) }
-                .onFailure { Log.w(TAG, "Couldn't open the download's app", it) }
-        }
     }
 
     /** Resolves the pinned apps' names and icons off the main thread; apps that were uninstalled are skipped. */
@@ -418,63 +309,49 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
         }
     }
 
-    override fun expandNotification() {
-        if (state.current is IslandEvent.Notification) {
-            state.notificationExpanded = true
-            expandSignal.trySend(Unit)
+    private fun onMedia(info: MediaInfo?) = island.onMedia(info.takeIf { prefs.media })
+
+    private fun onProgress(info: LiveProgress?) = island.onProgress(info.takeIf { prefs.progress })
+
+    /** Does what the island asks for on the phone itself. */
+    private inner class PhoneEffects : IslandEffects {
+        private val service get() = this@IslandAccessibilityService
+
+        override fun openNotification(event: IslandEvent.Notification) = send(event.contentIntent, "open notification")
+
+        override fun runNotificationAction(action: NotificationAction) = send(action.intent, "run notification action")
+
+        override fun openProgress(progress: LiveProgress) = send(progress.contentIntent, "open the download's app")
+
+        private fun send(intent: PendingIntent?, what: String) {
+            if (intent == null) return
+            runCatching { PendingIntents.sendAllowingBackgroundStart(intent) }.onFailure { Log.w(TAG, "Couldn't $what", it) }
         }
-    }
 
-    override fun openNotification(event: IslandEvent.Notification) {
-        event.contentIntent?.let { intent ->
-            runCatching { PendingIntents.sendAllowingBackgroundStart(intent) }
-                .onFailure { Log.w(TAG, "Couldn't open notification", it) }
+        override fun sendReply(event: IslandEvent.Notification, text: String) {
+            val reply = event.reply ?: return
+            val fillIn = Intent()
+            RemoteInput.addResultsToIntent(arrayOf(reply.remoteInput), fillIn, bundleOf(reply.remoteInput.resultKey to text))
+            runCatching { reply.intent.send(service, 0, fillIn) }.onFailure { Log.w(TAG, "Couldn't send the reply", it) }
         }
-        dismissCurrent()
-    }
 
-    override fun runNotificationAction(action: NotificationAction) {
-        action.intent?.let { intent ->
-            runCatching { PendingIntents.sendAllowingBackgroundStart(intent) }
-                .onFailure { Log.w(TAG, "Couldn't run notification action", it) }
+        override fun media(command: MediaCommand) = IslandBus.sendMediaCommand(command)
+
+        override fun launchShortcut(shortcut: Shortcut) {
+            packageManager.getLaunchIntentForPackage(shortcut.packageName)?.let { start(it, "launch ${shortcut.packageName}") }
         }
-        dismissCurrent()
-    }
 
-    private fun onMedia(info: MediaInfo?) {
-        val previous = state.media
-        if (info == null || !prefs.media) {
-            mediaHideJob?.cancel()
-            state.media = null
-            state.mediaVisible = false
-            state.mediaExpanded = false
-            return
+        override fun readControls() = controls.read()
+        override fun setVolume(fraction: Float) = controls.setVolume(fraction)
+        override fun setBrightness(fraction: Float) = controls.setBrightness(fraction)
+        override fun setTorch(on: Boolean, level: Float) = controls.setTorch(on, level)
+
+        override fun requestBrightnessAccess() =
+            start(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")), "open the brightness permission page")
+
+        private fun start(intent: Intent, what: String) {
+            runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { Log.w(TAG, "Couldn't $what", it) }
         }
-        state.media = info
-        if (info.isPlaying) {
-            mediaHideJob?.cancel()
-            val newTrack = previous == null || previous.title != info.title || previous.packageName != info.packageName
-            // Music pops out compact (art beside the camera, equalizer on the other side); tap it for the controls.
-            if (newTrack) state.mediaExpanded = false
-            state.mediaVisible = true
-        } else if (mediaHideJob?.isActive != true) {
-            // Keep the paused song around for a while so it can be resumed from the island.
-            mediaHideJob = scope.launch { delay(20_000); state.mediaVisible = false; state.mediaExpanded = false }
-        }
-    }
-
-    override fun media(command: MediaCommand) {
-        IslandBus.sendMediaCommand(command)
-        if (command == MediaCommand.OpenApp) setMediaExpanded(false)
-        else if (state.mediaExpanded) setMediaExpanded(true, autoCollapseMs = 6_000)
-    }
-
-    override fun setMediaExpanded(expanded: Boolean) = setMediaExpanded(expanded, autoCollapseMs = 8_000)
-
-    private fun setMediaExpanded(expanded: Boolean, autoCollapseMs: Long) {
-        mediaCollapseJob?.cancel()
-        state.mediaExpanded = expanded
-        if (expanded) mediaCollapseJob = scope.launch { delay(autoCollapseMs); state.mediaExpanded = false }
     }
 
     private fun batteryLevel(): Int =
@@ -527,8 +404,5 @@ class IslandAccessibilityService : AccessibilityService(), IslandActions, SavedS
     private companion object {
         const val TAG = "IslandService"
         val LowBatteryLevels = listOf(20, 10, 5)
-        const val ExpandedNotificationMs = 8_000L
-        const val ReplyingMs = 60_000L
-        const val PanelIdleMs = 6_000L
     }
 }
