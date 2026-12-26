@@ -114,7 +114,7 @@ private fun IslandSection(prefs: IslandPrefs, preview: IslandPreview) = Group("I
         preview.state.size = it
         // Show a sample so the fit can be judged at the real camera too.
         val sample = sampleBluetooth(context)
-        preview.show(sample)
+        preview.island.showNow(sample)
         if (IslandBus.overlayRunning) IslandBus.post(sample)
     }
 }
@@ -168,7 +168,7 @@ private fun CameraSection(prefs: IslandPrefs, preview: IslandPreview, detected: 
         spot = new
         prefs.customCamera = new
         preview.customCamera = new.takeIf { custom }
-        preview.place()
+        preview.island.place()
     }
     Choice(
         "Camera position",
@@ -180,7 +180,7 @@ private fun CameraSection(prefs: IslandPrefs, preview: IslandPreview, detected: 
         prefs.cameraCustom = it
         if (it && prefs.customCamera == null) prefs.customCamera = spot
         preview.customCamera = if (it) spot else null
-        preview.place()
+        preview.island.place()
     }
     Cell {
         AnimatedVisibility(custom) {

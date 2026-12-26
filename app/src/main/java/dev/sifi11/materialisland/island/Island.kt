@@ -119,14 +119,14 @@ private data class IslandBox(val width: Dp, val height: Dp, val centerX: Dp)
 @Composable
 fun Island(
     state: IslandUiState,
-    actions: IslandActions,
+    island: IslandBehavior,
     modifier: Modifier = Modifier,
     onBoundsChanged: ((left: Dp, width: Dp, height: Dp) -> Unit)? = null,
 ) = IslandTheme(state.palette, state.ditherIntensity) {
     val colors = Dither.colors
     val g = state.geometry
-    val content = state.content
-    val target = boxFor(content, state)
+    val content = island.content
+    val target = boxFor(content, state, island)
 
     // One calm spring for the capsule's size and place: it settles without wobbling the camera hole,
     // and the speed setting makes it stiffer or softer. The symbols inside do the bouncing.
@@ -135,18 +135,18 @@ fun Island(
     val width by animateDpAsState(target.width, spatial, label = "width")
     val height by animateDpAsState(target.height, spatial, label = "height")
     val centerX by animateDpAsState(target.centerX, spatial, label = "centerX")
-    val expanded = state.expanded
+    val expanded = island.expanded
     val corner by animateDpAsState(if (expanded) CardCorner else g.pillHeight / 2, spatial, label = "corner")
     // Depth in Dither is a hairline, not a shadow. While the camera spot is set, the accent outlines it.
     val edge by animateColorAsState(
         when {
-            state.placing -> colors.accent
+            island.placing -> colors.accent
             expanded -> colors.hairlineStrong
             else -> Color.Transparent
         },
         label = "edge",
     )
-    val visible = !state.hidden && (content != IslandContent.Idle || state.alwaysVisible || state.placing)
+    val visible = !state.hidden && (content != IslandContent.Idle || state.alwaysVisible || island.placing)
     val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(200), label = "alpha")
 
     val position = if (onBoundsChanged != null) {
@@ -163,13 +163,14 @@ fun Island(
     val shown by rememberUpdatedState(content)
     val haptics = LocalHapticFeedback.current
     val shape = RoundedCornerShape(corner)
+    val interactive = state.interactive(island)
     fun idleGesture(gesture: IdleGesture) {
         val panel = when (gesture) {
             IdleGesture.Controls -> IslandPanel.Controls
             IdleGesture.Shortcuts -> IslandPanel.Shortcuts
             IdleGesture.Nothing -> return
         }
-        actions.openPanel(panel)
+        island.openPanel(panel)
         haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
     }
     Box(
@@ -183,8 +184,8 @@ fun Island(
             // No onDoubleTap here: it would hold back every tap, also on music and notifications. Only a tap on the
             // resting island waits for a second one, so a double tap never flashes the card a single tap opens.
             // Hidden, or resting with no gestures set, it lets touches through, as the overlay's window does.
-            .pointerInput(state.interactive) {
-                if (!state.interactive) return@pointerInput
+            .pointerInput(interactive) {
+                if (!interactive) return@pointerInput
                 val scope = CoroutineScope(currentCoroutineContext())
                 var waitingTap: Job? = null
                 var second = false
@@ -197,7 +198,7 @@ fun Island(
                     onTap = {
                         val now = shown
                         when {
-                            now != IslandContent.Idle -> onTap(now, state, actions)
+                            now != IslandContent.Idle -> onTap(now, island)
                             second -> idleGesture(state.idleLongPress)
                             // Nothing else a second tap could open, so no need to wait for one.
                             state.idleLongPress == IdleGesture.Nothing || state.idleLongPress == state.idleTap ->
@@ -211,17 +212,17 @@ fun Island(
                     onLongPress = {
                         when (val now = shown) {
                             IslandContent.Idle -> return@detectTapGestures idleGesture(state.idleLongPress)
-                            IslandContent.MediaCompact, IslandContent.MediaExpanded -> actions.media(MediaCommand.OpenApp)
-                            IslandContent.Progress -> state.progress?.let(actions::openProgress)
-                            is IslandContent.Panel -> actions.openPanel(null)
-                            else -> if (now.isCompactNotification) actions.expandNotification() else return@detectTapGestures
+                            IslandContent.MediaCompact, IslandContent.MediaExpanded -> island.media(MediaCommand.OpenApp)
+                            IslandContent.Progress -> island.progress?.let(island::openProgress)
+                            is IslandContent.Panel -> island.openPanel(null)
+                            else -> if (now.isCompactNotification) island.expandNotification() else return@detectTapGestures
                         }
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
                 )
             }
-            .pointerInput(state.interactive) {
-                if (!state.interactive) return@pointerInput
+            .pointerInput(interactive) {
+                if (!interactive) return@pointerInput
                 var dx = 0f
                 var dy = 0f
                 detectDragGestures(
@@ -234,11 +235,11 @@ fun Island(
                         when {
                             // Sideways on the music island changes track: left for the next one, right for the previous.
                             music && abs(dx) > abs(dy) && abs(dx) > threshold ->
-                                actions.media(if (dx < 0) MediaCommand.Next else MediaCommand.Previous)
-                            dy < -threshold -> actions.dismissCurrent()
+                                island.media(if (dx < 0) MediaCommand.Next else MediaCommand.Previous)
+                            dy < -threshold -> island.dismissCurrent()
                             dy > threshold && now == IslandContent.Idle -> idleGesture(state.idleTap)
-                            dy > threshold && now == IslandContent.MediaCompact -> actions.setMediaExpanded(true)
-                            dy > threshold && now.isCompactNotification -> actions.expandNotification()
+                            dy > threshold && now == IslandContent.MediaCompact -> island.openMedia(true)
+                            dy > threshold && now.isCompactNotification -> island.expandNotification()
                             else -> return@end
                         }
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -258,7 +259,7 @@ fun Island(
             label = "content",
         ) { shownContent ->
             // Lay content out at its final size so text doesn't reflow while the capsule morphs.
-            val box = boxFor(shownContent, state)
+            val box = boxFor(shownContent, state, island)
             val reveal = if (!shownContent.isCard) null else transition.animateFloat(
                 transitionSpec = {
                     if (targetState == EnterExitState.Visible) tween(460, delayMillis = 70, easing = LinearEasing) else tween(90)
@@ -274,13 +275,13 @@ fun Island(
                 Box(Modifier.fillMaxSize().then(fixedSize).then(develop)) {
                     when (shownContent) {
                         IslandContent.Idle -> Unit
-                        is IslandContent.Event -> EventContent(shownContent, state, actions)
-                        IslandContent.MediaCompact -> state.media?.let { MediaCompactContent(it, g) }
-                        IslandContent.MediaExpanded -> state.media?.let { MediaExpandedContent(it, g, actions) }
-                        IslandContent.Progress -> state.progress?.let { ProgressCompactContent(it, g) }
+                        is IslandContent.Event -> EventContent(shownContent, g, island)
+                        IslandContent.MediaCompact -> island.media?.let { MediaCompactContent(it, g) }
+                        IslandContent.MediaExpanded -> island.media?.let { MediaExpandedContent(it, g, island) }
+                        IslandContent.Progress -> island.progress?.let { ProgressCompactContent(it, g) }
                         is IslandContent.Panel -> when (shownContent.panel) {
-                            IslandPanel.Controls -> ControlsContent(state.controls, g, actions)
-                            IslandPanel.Shortcuts -> ShortcutsContent(state.shortcuts, g, actions)
+                            IslandPanel.Controls -> ControlsContent(island.controls, g, island)
+                            IslandPanel.Shortcuts -> ShortcutsContent(state.shortcuts, g, island)
                         }
                     }
                 }
@@ -333,7 +334,7 @@ private val IslandContent.contentKey: Any
     }
 
 /** Size of the island for [content], centered on the camera but kept fully on screen. */
-private fun boxFor(content: IslandContent, state: IslandUiState): IslandBox {
+private fun boxFor(content: IslandContent, state: IslandUiState, island: IslandBehavior): IslandBox {
     val g = state.geometry
     val (w, h) = when (content) {
         // The idle pill always hugs the camera exactly.
@@ -341,7 +342,7 @@ private fun boxFor(content: IslandContent, state: IslandUiState): IslandBox {
         IslandContent.MediaCompact, IslandContent.Progress -> return compactBox(g, state.size)
         IslandContent.MediaExpanded -> g.expandedWidth to g.pillHeight + MediaBodyHeight
         is IslandContent.Panel -> g.expandedWidth to g.pillHeight + when (content.panel) {
-            IslandPanel.Controls -> ControlRowHeight * (if (state.controls.torchAvailable) 3 else 2) + 12.dp
+            IslandPanel.Controls -> ControlRowHeight * (if (island.controls.torchAvailable) 3 else 2) + 12.dp
             IslandPanel.Shortcuts -> ShortcutsBodyHeight
         }
         is IslandContent.Event -> {
@@ -349,7 +350,7 @@ private fun boxFor(content: IslandContent, state: IslandUiState): IslandBox {
             val event = content.event as? IslandEvent.Notification
             val buttons = event != null && (event.actions.isNotEmpty() || event.reply != null)
             val extra = when {
-                state.replying -> ReplyFieldHeight
+                island.replying -> ReplyFieldHeight
                 buttons -> NotificationActionsHeight
                 else -> 0.dp
             }
@@ -386,11 +387,11 @@ private fun compactBox(g: IslandGeometry, size: IslandSize): IslandBox {
     return IslandBox(right - left, g.pillHeight, (left + right) / 2)
 }
 
-private fun onTap(content: IslandContent, state: IslandUiState, actions: IslandActions) = when (content) {
-    is IslandContent.Event -> content.event.let { if (it is IslandEvent.Notification) actions.openNotification(it) else actions.dismissCurrent() }
-    IslandContent.MediaCompact -> actions.setMediaExpanded(true)
-    IslandContent.MediaExpanded -> actions.setMediaExpanded(false)
-    IslandContent.Progress -> state.progress?.let(actions::openProgress) ?: Unit
+private fun onTap(content: IslandContent, island: IslandBehavior) = when (content) {
+    is IslandContent.Event -> content.event.let { if (it is IslandEvent.Notification) island.openNotification(it) else island.dismissCurrent() }
+    IslandContent.MediaCompact -> island.openMedia(true)
+    IslandContent.MediaExpanded -> island.openMedia(false)
+    IslandContent.Progress -> island.progress?.let(island::openProgress) ?: Unit
     // Taps between a card's controls do nothing; swipe up, long-press or tap outside to close it.
     is IslandContent.Panel, IslandContent.Idle -> Unit
 }
@@ -448,11 +449,10 @@ private fun CardHeader(geometry: IslandGeometry, label: String, right: @Composab
  * opens into a card with its text when swiped down or long-pressed.
  */
 @Composable
-private fun EventContent(content: IslandContent.Event, state: IslandUiState, actions: IslandActions) {
+private fun EventContent(content: IslandContent.Event, geometry: IslandGeometry, island: IslandBehavior) {
     val event = content.event
-    val geometry = state.geometry
     if (event is IslandEvent.Notification) {
-        return if (content.expanded) NotificationContent(event, geometry, state.replying, actions)
+        return if (content.expanded) NotificationContent(event, geometry, island.replying, island)
         else NotificationCompactContent(event, geometry)
     }
     val colors = Dither.colors
@@ -551,7 +551,7 @@ private fun ProgressCompactContent(progress: LiveProgress, geometry: IslandGeome
 )
 
 @Composable
-private fun NotificationContent(event: IslandEvent.Notification, geometry: IslandGeometry, replying: Boolean, actions: IslandActions) {
+private fun NotificationContent(event: IslandEvent.Notification, geometry: IslandGeometry, replying: Boolean, island: IslandBehavior) {
     val colors = Dither.colors
     val type = Dither.type
     Column(Modifier.fillMaxSize()) {
@@ -578,19 +578,19 @@ private fun NotificationContent(event: IslandEvent.Notification, geometry: Islan
         }
         val indent = Modifier.fillMaxWidth().padding(start = 68.dp, end = 14.dp, top = 8.dp)
         if (replying && event.reply != null) {
-            ReplyField(event, actions, indent.padding(end = 2.dp))
+            ReplyField(event, island, indent.padding(end = 2.dp))
         } else if (event.actions.isNotEmpty() || event.reply != null) {
             // Lined up with the text above, past the avatar.
             Row(indent, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 event.reply?.let { reply ->
                     PillButton(
-                        reply.title.ifBlank { "Reply" }, { actions.setReplying(true) },
+                        reply.title.ifBlank { "Reply" }, { island.showReplyField(true) },
                         icon = Icons.AutoMirrored.Rounded.Reply, compact = true,
                     )
                 }
                 event.actions.take(if (event.reply != null) 1 else 2).forEach { action ->
                     PillButton(
-                        action.title, { actions.runNotificationAction(action) },
+                        action.title, { island.runNotificationAction(action) },
                         Modifier.weight(1f, fill = false), style = PillStyle.Secondary, compact = true,
                     )
                 }
@@ -601,17 +601,17 @@ private fun NotificationContent(event: IslandEvent.Notification, geometry: Islan
 
 /** Answers a notification from the island; the island's window takes the keyboard while this shows. */
 @Composable
-private fun ReplyField(event: IslandEvent.Notification, actions: IslandActions, modifier: Modifier) {
+private fun ReplyField(event: IslandEvent.Notification, island: IslandBehavior, modifier: Modifier) {
     var text by remember(event.key) { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
-        // The window only becomes focusable once the service has seen setReplying, a frame or two later.
+        // The window only becomes focusable once the service has seen the reply field show, a frame or two later.
         delay(120)
         runCatching { focus.requestFocus() }
         keyboard?.show()
     }
-    val send = { if (text.isNotBlank()) actions.sendReply(event, text.trim()) }
+    val send = { if (text.isNotBlank()) island.sendReply(event, text.trim()) }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         DitherTextField(
             text, { text = it }, placeholder = "Reply to ${event.title.ifBlank { event.appLabel }}",
@@ -625,7 +625,7 @@ private fun ReplyField(event: IslandEvent.Notification, actions: IslandActions, 
 }
 
 @Composable
-private fun MediaExpandedContent(media: MediaInfo, geometry: IslandGeometry, actions: IslandActions) {
+private fun MediaExpandedContent(media: MediaInfo, geometry: IslandGeometry, island: IslandBehavior) {
     val colors = Dither.colors
     val type = Dither.type
     Column(Modifier.fillMaxSize()) {
@@ -633,21 +633,21 @@ private fun MediaExpandedContent(media: MediaInfo, geometry: IslandGeometry, act
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             AlbumArt(
                 media.art, size = 48.dp, corner = Radius.s,
-                modifier = Modifier.tappable({ actions.media(MediaCommand.OpenApp) }, scale = 0.94f),
+                modifier = Modifier.tappable({ island.media(MediaCommand.OpenApp) }, scale = 0.94f),
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(media.title, Modifier.basicMarquee(iterations = Int.MAX_VALUE), color = colors.text, style = type.bodyStrong, maxLines = 1)
                 if (media.artist.isNotBlank()) Line(media.artist, type.small, colors.textSecondary)
             }
-            CircleIconButton(Icons.Rounded.SkipPrevious, "Previous", { actions.media(MediaCommand.Previous) }, size = CircleSize.S)
+            CircleIconButton(Icons.Rounded.SkipPrevious, "Previous", { island.media(MediaCommand.Previous) }, size = CircleSize.S)
             // The one filled accent control in the card; it squares off while playing.
             CircleButtonFrame(
-                if (media.isPlaying) "Pause" else "Play", { actions.media(MediaCommand.PlayPause) },
+                if (media.isPlaying) "Pause" else "Play", { island.media(MediaCommand.PlayPause) },
                 diameter = 40.dp, style = CircleStyle.Filled, active = false,
                 modifier = Modifier.size(44.dp),
             ) { tint -> PlayPauseIcon(media.isPlaying, tint, size = 20.dp) }
-            CircleIconButton(Icons.Rounded.SkipNext, "Next", { actions.media(MediaCommand.Next) }, size = CircleSize.S)
+            CircleIconButton(Icons.Rounded.SkipNext, "Next", { island.media(MediaCommand.Next) }, size = CircleSize.S)
         }
         MediaProgress(media, Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp))
     }
@@ -681,33 +681,33 @@ private fun formatTime(ms: Long) = (ms / 1000).let { "%d:%02d".format(it / 60, i
  * flashlight, each a Dither slider that changes things as it's dragged.
  */
 @Composable
-private fun ControlsContent(controls: QuickControls, geometry: IslandGeometry, actions: IslandActions) {
+private fun ControlsContent(controls: QuickControls, geometry: IslandGeometry, island: IslandBehavior) {
     val colors = Dither.colors
     Column(Modifier.fillMaxSize()) {
         CardHeader(geometry, "Controls")
         Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 4.dp)) {
             ControlRow(if (controls.volume <= 0f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, "Volume") {
-                LiveSlider(controls.volume, "Volume", actions::setVolume)
+                LiveSlider(controls.volume, "Volume", island::setVolume)
             }
             ControlRow(Icons.Rounded.BrightnessMedium, "Brightness") {
                 val brightness = controls.brightness
-                if (brightness != null) LiveSlider(brightness, "Brightness", actions::setBrightness)
+                if (brightness != null) LiveSlider(brightness, "Brightness", island::setBrightness)
                 else Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Brightness needs permission", Modifier.weight(1f), colors.textSecondary, style = Dither.type.small, maxLines = 1)
-                    PillButton("Allow", actions::requestBrightnessAccess, style = PillStyle.Secondary, compact = true)
+                    PillButton("Allow", island::requestBrightnessAccess, style = PillStyle.Secondary, compact = true)
                 }
             }
             if (controls.torchAvailable) {
                 Row(Modifier.fillMaxWidth().height(ControlRowHeight), verticalAlignment = Alignment.CenterVertically) {
                     CircleToggle(
-                        controls.torchOn, "Flashlight", { actions.setTorch(!controls.torchOn, controls.torchLevel) },
+                        controls.torchOn, "Flashlight", { island.setTorch(!controls.torchOn, controls.torchLevel) },
                         diameter = 32.dp, modifier = Modifier.size(36.dp),
                     ) { tint ->
                         Icon(if (controls.torchOn) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff, null, Modifier.size(18.dp), tint)
                     }
                     Spacer(Modifier.width(6.dp))
                     if (controls.torchLevels > 1) {
-                        LiveSlider(controls.torchLevel, "Flashlight strength") { actions.setTorch(true, it) }
+                        LiveSlider(controls.torchLevel, "Flashlight strength") { island.setTorch(true, it) }
                     } else {
                         Text(if (controls.torchOn) "Flashlight on" else "Flashlight", color = colors.textSecondary, style = Dither.type.small)
                     }
@@ -740,7 +740,7 @@ private fun LiveSlider(value: Float, description: String, onChange: (Float) -> U
 
 /** Up to six pinned apps, opened from the resting island. */
 @Composable
-private fun ShortcutsContent(shortcuts: List<Shortcut>, geometry: IslandGeometry, actions: IslandActions) {
+private fun ShortcutsContent(shortcuts: List<Shortcut>, geometry: IslandGeometry, island: IslandBehavior) {
     Column(Modifier.fillMaxSize()) {
         CardHeader(geometry, "Quick launch")
         if (shortcuts.isEmpty()) {
@@ -759,7 +759,7 @@ private fun ShortcutsContent(shortcuts: List<Shortcut>, geometry: IslandGeometry
                 val pop by rememberPop(delayMs = 60L * index)
                 Box(
                     Modifier.size(48.dp).popScale { pop }
-                        .tappable({ actions.launchShortcut(shortcut) }, scale = 0.86f, onClickLabel = "Open ${shortcut.label}")
+                        .tappable({ island.launchShortcut(shortcut) }, scale = 0.86f, onClickLabel = "Open ${shortcut.label}")
                         .semantics { contentDescription = shortcut.label },
                     contentAlignment = Alignment.Center,
                 ) {

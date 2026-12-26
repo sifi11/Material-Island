@@ -353,20 +353,12 @@ data class IslandGeometry(
     }
 }
 
-/** Everything the island composable renders; owned and mutated by the overlay service (or the in-app preview). */
+/** How the island looks and where it sits; what it shows is up to [IslandBehavior]. Set by the overlay service (or the in-app preview). */
 @Stable
 class IslandUiState {
     var geometry by mutableStateOf(IslandGeometry.Default)
-    var current by mutableStateOf<IslandEvent?>(null)
-    var media by mutableStateOf<MediaInfo?>(null)
-    var mediaVisible by mutableStateOf(false)
-    var mediaExpanded by mutableStateOf(false)
     var alwaysVisible by mutableStateOf(false)
     var size by mutableStateOf(IslandSize.Medium)
-    /** The current notification has been opened into a card to read it. */
-    var notificationExpanded by mutableStateOf(false)
-    /** Briefly set while the camera position is being changed, so the island shows (and is outlined) where it sits. */
-    var placing by mutableStateOf(false)
     /** True in landscape, where there is no camera at the top to grow out of. */
     var hidden by mutableStateOf(false)
     /** Bumped when the wallpaper/theme changes so colors are re-read. */
@@ -382,62 +374,18 @@ class IslandUiState {
     var idleLongPress by mutableStateOf(IdleGesture.Shortcuts)
     /** Whether the resting island answers taps (it does when it's always visible and a gesture is set). */
     val idleTouchable: Boolean get() = idleTap != IdleGesture.Nothing || idleLongPress != IdleGesture.Nothing
-
-    /** The running download or other progress, shown when nothing else is. */
-    var progress by mutableStateOf<LiveProgress?>(null)
-    /** The card opened from the resting island, if any; it gives way to new events. */
-    var panel by mutableStateOf<IslandPanel?>(null)
-    var controls by mutableStateOf(QuickControls())
+    /** The apps on the quick launch card. */
     var shortcuts by mutableStateOf(emptyList<Shortcut>())
-    /** The reply field of the open notification card is showing (the window takes the keyboard). */
-    var replying by mutableStateOf(false)
-
-    val content: IslandContent
-        get() = current?.let { IslandContent.Event(it, expanded = notificationExpanded && it is IslandEvent.Notification) }
-            ?: panel?.let { IslandContent.Panel(it) }
-            ?: when {
-                mediaVisible && media != null -> if (mediaExpanded) IslandContent.MediaExpanded else IslandContent.MediaCompact
-                progress != null -> IslandContent.Progress
-                else -> IslandContent.Idle
-            }
-
-    /** Open as a card rather than a capsule. */
-    val expanded: Boolean
-        get() = content.let {
-            it == IslandContent.MediaExpanded || it is IslandContent.Panel || (it as? IslandContent.Event)?.expanded == true
-        }
 
     /** On screen as a capsule that may stay for hours: always visible, or beside music or a download. */
-    val resting: Boolean
-        get() = !hidden && !placing && !expanded && (content != IslandContent.Idle || alwaysVisible)
+    fun resting(island: IslandBehavior): Boolean =
+        !hidden && !island.placing && !island.expanded && (island.content != IslandContent.Idle || alwaysVisible)
 
-    val interactive: Boolean
-        get() = !hidden && (content != IslandContent.Idle || (idleTouchable && alwaysVisible))
+    /** Whether the island answers touches, rather than letting them through. */
+    fun interactive(island: IslandBehavior): Boolean =
+        !hidden && (island.content != IslandContent.Idle || (idleTouchable && alwaysVisible))
 
     /** Whether a gesture on the resting island opens a card for [gesture]: only while it's always visible. */
     fun canOpen(gesture: IdleGesture): Boolean =
         alwaysVisible && gesture != IdleGesture.Nothing && (idleTap == gesture || idleLongPress == gesture)
-}
-
-interface IslandActions {
-    fun dismissCurrent()
-    fun openNotification(event: IslandEvent.Notification)
-    fun runNotificationAction(action: NotificationAction)
-    fun media(command: MediaCommand)
-    fun setMediaExpanded(expanded: Boolean)
-    /** Opens the compact notification into a card with its text and buttons. */
-    fun expandNotification()
-
-    /** Opens a card from the resting island, or closes the open one with null. */
-    fun openPanel(panel: IslandPanel?)
-    fun launchShortcut(shortcut: Shortcut)
-    fun setVolume(fraction: Float)
-    fun setBrightness(fraction: Float)
-    fun setTorch(on: Boolean, level: Float = 1f)
-    /** Asks for the permission to change brightness (opens Android's settings page for it). */
-    fun requestBrightnessAccess()
-    /** Shows or hides the reply field; while it shows, the island's window takes the keyboard. */
-    fun setReplying(replying: Boolean)
-    fun sendReply(event: IslandEvent.Notification, text: String)
-    fun openProgress(progress: LiveProgress)
 }

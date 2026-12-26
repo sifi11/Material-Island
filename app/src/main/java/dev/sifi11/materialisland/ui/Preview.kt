@@ -23,9 +23,11 @@ import design.dither.theme.Dither
 import design.dither.theme.Radius
 import dev.sifi11.materialisland.island.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 
-/** Drives the in-app island, so every animation can be tried before anything is enabled. */
-internal class IslandPreview(private val scope: CoroutineScope, prefs: IslandPrefs) : IslandActions {
+/** The in-app island, which behaves like the real one on pretend music and controls, so everything can be tried before it's enabled. */
+@Stable
+internal class IslandPreview(private val scope: CoroutineScope, prefs: IslandPrefs) {
     val state = IslandUiState().apply {
         alwaysVisible = prefs.alwaysVisible
         size = prefs.size
@@ -33,8 +35,8 @@ internal class IslandPreview(private val scope: CoroutineScope, prefs: IslandPre
         animationSpeed = prefs.animationSpeed
         idleTap = prefs.idleTap
         idleLongPress = prefs.idleLongPress
-        controls = QuickControls(volume = 0.6f, brightness = 0.5f, torchAvailable = true, torchLevels = 5)
     }
+    val island = IslandBehavior(scope, PretendEffects())
     /** The quick launch packages; [state]'s shortcuts are resolved from these (icons load off the main thread). */
     var shortcutPackages by mutableStateOf(prefs.shortcuts)
     /** The camera cutout Android reports, and the user's own camera spot when they've set one. */
@@ -42,165 +44,102 @@ internal class IslandPreview(private val scope: CoroutineScope, prefs: IslandPre
     var customCamera by mutableStateOf(prefs.customCamera?.takeIf { prefs.cameraCustom })
     /** The camera the real island wraps around, so the preview takes the same shape; null until it's been detected. */
     val camera: CameraSpot? get() = customCamera ?: detectedCamera
-    /** Ends the current event; music and downloads carry on underneath it, as on the real island. */
-    private var job: Job? = null
-    private var mediaEndJob: Job? = null
-    private var mediaCollapseJob: Job? = null
-    private var placingJob: Job? = null
-    private var panelJob: Job? = null
+    private var songJob: Job? = null
     private var progressJob: Job? = null
-
-    fun show(event: IslandEvent) {
-        clearEvent()
-        state.current = event
-        job = scope.launch { delay(event.durationMs); state.current = null }
-    }
-
-    /** Puts away the event or card on top, so what's started next is seen right away. */
-    private fun clearEvent() {
-        job?.cancel()
-        openPanel(null)
-        state.replying = false
-        state.notificationExpanded = false
-        state.current = null
-    }
 
     /** Opens a card the way a gesture does: from the resting island, with nothing else on it. */
     fun openFromRest(panel: IslandPanel) {
-        clearEvent()
+        island.clearEvents()
         endMusic()
-        progressJob?.cancel()
-        state.progress = null
-        openPanel(panel)
-    }
-
-    /** Outlines the island for a moment, as the real one is while its camera spot changes. */
-    fun place() {
-        placingJob?.cancel()
-        state.placing = true
-        placingJob = scope.launch { delay(2_500); state.placing = false }
-    }
-
-    override fun expandNotification() {
-        val event = state.current as? IslandEvent.Notification ?: return
-        job?.cancel()
-        state.notificationExpanded = true
-        job = scope.launch { delay(8_000); if (state.current == event) state.current = null }
+        endDownload()
+        island.openPanel(panel)
     }
 
     fun playMusic() {
-        clearEvent()
-        state.media = MediaInfo(
-            packageName = "preview", appLabel = "Music", title = "Midnight Drive", artist = "The Placeholders", art = null,
-            isPlaying = true, durationMs = 214_000, positionMs = 48_000,
-            positionUpdatedAt = SystemClock.elapsedRealtime(), playbackSpeed = 1f,
+        island.clearEvents()
+        island.openMedia(false)
+        play(
+            MediaInfo(
+                packageName = "preview", appLabel = "Music", title = "Midnight Drive", artist = "The Placeholders", art = null,
+                isPlaying = true, durationMs = 214_000, positionMs = 48_000,
+                positionUpdatedAt = SystemClock.elapsedRealtime(), playbackSpeed = 1f,
+            ),
         )
-        state.mediaVisible = true
-        setMediaExpanded(false)
-        endMusicIn(SampleSongMs)
     }
 
-    private fun endMusicIn(ms: Long) {
-        mediaEndJob?.cancel()
-        mediaEndJob = scope.launch { delay(ms); endMusic() }
+    /** Plays (or pauses) the sample song. It ends by itself, but not while its card is open. */
+    private fun play(song: MediaInfo) {
+        island.onMedia(song)
+        songJob?.cancel()
+        // Paused, the island puts it away by itself.
+        if (song.isPlaying) songJob = scope.launch {
+            delay(SampleSongMs)
+            if (island.mediaExpanded) {
+                snapshotFlow { island.mediaExpanded }.first { !it }
+                delay(SampleSongEndMs)
+            }
+            island.onMedia(null)
+        }
     }
 
     private fun endMusic() {
-        setMediaExpanded(false)
-        state.mediaVisible = false
-        mediaEndJob?.cancel()
+        songJob?.cancel()
+        island.onMedia(null)
     }
 
     /** A pretend download that fills over a few seconds, then leaves. */
     fun download() {
-        clearEvent()
+        island.clearEvents()
         endMusic() // music would cover it
-        progressJob?.cancel()
+        endDownload()
         progressJob = scope.launch {
             val start = SystemClock.elapsedRealtime()
             while (true) {
                 val fraction = ((SystemClock.elapsedRealtime() - start) / 6_000f).coerceAtMost(1f)
-                state.progress = LiveProgress("preview", "preview", "Downloads", "Photos.zip", null, fraction, null)
+                island.onProgress(LiveProgress("preview", "preview", "Downloads", "Photos.zip", null, fraction, null))
                 if (fraction >= 1f) break
                 delay(100)
             }
             delay(800)
-            state.progress = null
+            island.onProgress(null)
         }
     }
 
-    override fun dismissCurrent() {
-        if (state.current != null) clearEvent()
-        else if (state.panel != null) openPanel(null)
-        else setMediaExpanded(false)
-    }
-
-    override fun openNotification(event: IslandEvent.Notification) = dismissCurrent()
-
-    override fun runNotificationAction(action: NotificationAction) = dismissCurrent()
-
-    override fun media(command: MediaCommand) {
-        val media = state.media ?: return
-        if (command == MediaCommand.OpenApp) return setMediaExpanded(false)
-        if (state.mediaExpanded) setMediaExpanded(true, collapseMs = 6_000)
-        if (command != MediaCommand.PlayPause) return
-        val now = SystemClock.elapsedRealtime()
-        // Freeze the position where it is when pausing, rather than jumping back to the last sample.
-        val position = if (media.isPlaying) media.positionMs + (now - media.positionUpdatedAt) else media.positionMs
-        state.media = media.copy(isPlaying = !media.isPlaying, positionMs = position, positionUpdatedAt = now)
-        // A paused song stays on the island for a while, so it can be resumed.
-        endMusicIn(if (media.isPlaying) PausedSongMs else SampleSongMs)
-    }
-
-    override fun setMediaExpanded(expanded: Boolean) = setMediaExpanded(expanded, collapseMs = 8_000)
-
-    /** The open card folds back up by itself, and the sample song plays on until after it has. */
-    private fun setMediaExpanded(expanded: Boolean, collapseMs: Long) {
-        mediaCollapseJob?.cancel()
-        state.mediaExpanded = expanded
-        if (!expanded) return
-        mediaCollapseJob = scope.launch { delay(collapseMs); state.mediaExpanded = false }
-        if (state.media?.isPlaying == true) endMusicIn(SampleSongMs)
-    }
-
-    override fun openPanel(panel: IslandPanel?) {
-        panelJob?.cancel()
-        state.panel = panel
-        if (panel != null) panelJob = scope.launch { delay(6_000); state.panel = null }
-    }
-
-    /** Restarts the auto-close timer: the card stays while it is being used. */
-    private fun keepPanel() = openPanel(state.panel)
-
-    override fun launchShortcut(shortcut: Shortcut) = openPanel(null)
-
-    override fun setVolume(fraction: Float) { state.controls = state.controls.copy(volume = fraction); keepPanel() }
-
-    override fun setBrightness(fraction: Float) { state.controls = state.controls.copy(brightness = fraction); keepPanel() }
-
-    override fun setTorch(on: Boolean, level: Float) {
-        state.controls = state.controls.copy(torchOn = on, torchLevel = level)
-        keepPanel()
-    }
-
-    override fun requestBrightnessAccess() = openPanel(null)
-
-    override fun setReplying(replying: Boolean) { state.replying = replying }
-
-    override fun sendReply(event: IslandEvent.Notification, text: String) {
-        state.replying = false
-        dismissCurrent()
-    }
-
-    override fun openProgress(progress: LiveProgress) {
+    private fun endDownload() {
         progressJob?.cancel()
-        state.progress = null
+        island.onProgress(null)
+    }
+
+    /** Stands in for the phone: the controls only move here, and nothing is opened or sent. */
+    private inner class PretendEffects : IslandEffects {
+        private var controls = QuickControls(volume = 0.6f, brightness = 0.5f, torchAvailable = true, torchLevels = 5)
+
+        override fun readControls() = controls
+        override fun setVolume(fraction: Float) { controls = controls.copy(volume = fraction) }
+        override fun setBrightness(fraction: Float) { controls = controls.copy(brightness = fraction) }
+        override fun setTorch(on: Boolean, level: Float) { controls = controls.copy(torchOn = on, torchLevel = level) }
+
+        override fun media(command: MediaCommand) {
+            val song = island.media ?: return
+            if (command != MediaCommand.PlayPause) return
+            val now = SystemClock.elapsedRealtime()
+            // Freeze the position where it is when pausing, rather than jumping back to the last sample.
+            val position = if (song.isPlaying) song.positionMs + (now - song.positionUpdatedAt) else song.positionMs
+            play(song.copy(isPlaying = !song.isPlaying, positionMs = position, positionUpdatedAt = now))
+        }
+
+        override fun openProgress(progress: LiveProgress) = endDownload()
+        override fun openNotification(event: IslandEvent.Notification) = Unit
+        override fun runNotificationAction(action: NotificationAction) = Unit
+        override fun sendReply(event: IslandEvent.Notification, text: String) = Unit
+        override fun launchShortcut(shortcut: Shortcut) = Unit
+        override fun requestBrightnessAccess() = Unit
     }
 
     private companion object {
-        /** How long the sample song plays; longer than its card stays open. */
         const val SampleSongMs = 10_000L
-        const val PausedSongMs = 20_000L
+        /** How much longer the sample song plays after its card has folded. */
+        const val SampleSongEndMs = 2_000L
     }
 }
 
@@ -250,7 +189,7 @@ internal fun PreviewCard(preview: IslandPreview, onEvent: (IslandEvent) -> Unit)
             val cameraX = width * (camera?.xFraction ?: 0.5f)
             val cameraY = (preview.state.geometry.pillHeight - PreviewCamera) / 2
             Box(Modifier.fillMaxSize().padding(top = 8.dp)) {
-                Island(preview.state, preview)
+                Island(preview.state, preview.island)
                 // The "camera" the capsule wraps around, placed where the phone's own camera is.
                 Box(Modifier.offset(x = cameraX - PreviewCamera / 2, y = cameraY).size(PreviewCamera).background(Color(0xFF0E0E12), RoundedCornerShape(6.dp)))
             }
